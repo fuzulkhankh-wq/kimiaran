@@ -50,7 +50,10 @@ PUBLIC_URL=https://USERNAME.pythonanywhere.com
 BASE_URL=https://USERNAME.pythonanywhere.com
 HTTPS=1
 TRUST_PROXY=1
+LAB_TZ=Asia/Tehran
 ```
+
+> سرورهای PythonAnywhere ساعت UTC دارند؛ `LAB_TZ=Asia/Tehran` باعث می‌شود تاریخ و ساعت ثبت‌شده و نمایش شمسی درست باشد.
 
 ### ۴. ساخت وب‌اپ
 

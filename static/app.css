@@ -485,3 +485,34 @@ dialog.dlg::backdrop{background:#041c1c80;backdrop-filter:blur(3px)}
   .pager{justify-content:center}
 }
 @media print{.sidebar,.topbar,.scrim,#toast{display:none !important}.main{margin:0}.view{padding:0}}
+
+/* ---------- ورودی تاریخ شمسی و تقویم ---------- */
+.jdate{position:relative;display:flex;align-items:center}
+.jdate input{padding-left:40px}
+.jdate-btn{position:absolute;left:5px;top:50%;transform:translateY(-50%);width:30px;height:30px;display:flex;
+  align-items:center;justify-content:center;border:0;background:transparent;color:var(--mu);border-radius:7px;
+  cursor:pointer;padding:0}
+.jdate-btn:hover{background:var(--ac2);color:var(--ac)}
+.jdate-btn .ic{width:17px;height:17px}
+.jdp{position:fixed;z-index:1200;width:296px;max-width:calc(100vw - 16px);background:var(--sf);color:var(--tx);
+  border:1px solid var(--ln);border-radius:14px;box-shadow:var(--shadow-lg);padding:10px;direction:rtl;
+  display:none;user-select:none}
+.jdp.open{display:block}
+.jdp-head{display:flex;align-items:center;gap:4px;margin-bottom:6px}
+.jdp-head button{border:0;background:var(--sf2);color:var(--tx);width:28px;height:28px;border-radius:8px;
+  cursor:pointer;font-size:16px;line-height:1;display:inline-flex;align-items:center;justify-content:center}
+.jdp-head button:hover{background:var(--ac2);color:var(--ac)}
+.jdp-title{flex:1;text-align:center;font-size:13px;font-weight:800;color:var(--ac)}
+.jdp-week{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;margin-bottom:4px}
+.jdp-week span{text-align:center;font-size:10.5px;font-weight:700;color:var(--mu);padding:4px 0}
+.jdp-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:2px}
+.jdp-d{height:34px;border:0;background:transparent;color:var(--tx);border-radius:8px;font-size:12.5px;
+  cursor:pointer;display:flex;align-items:center;justify-content:center;font-family:inherit}
+.jdp-d:hover{background:var(--ac2);color:var(--ac)}
+.jdp-d.empty{cursor:default;pointer-events:none}
+.jdp-d.today{outline:1.5px solid var(--ac);outline-offset:-1.5px;font-weight:800}
+.jdp-d.sel{background:var(--ac);color:#fff;font-weight:800}
+.jdp-foot{display:flex;justify-content:center;margin-top:8px;border-top:1px solid var(--ln);padding-top:8px}
+.jdp-foot button{border:0;background:var(--ac2);color:var(--ac);border-radius:8px;padding:6px 12px;
+  font:inherit;font-size:11.5px;font-weight:700;cursor:pointer}
+.jdp-foot button:hover{background:var(--ac);color:#fff}

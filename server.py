@@ -19,7 +19,7 @@ import uuid
 import html
 import mimetypes
 from email.message import EmailMessage
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from flask import Flask, request, jsonify, session, g, send_file, Response
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.exceptions import HTTPException
@@ -256,12 +256,130 @@ def init():
 # ---------------------------------------------------------------------------
 # ابزارها
 # ---------------------------------------------------------------------------
+def _lab_now():
+    """زمان جاری به وقت آزمایشگاه (پیش‌فرض: تهران).
+
+    سرورهای ابری مثل PythonAnywhere روی UTC کار می‌کنند؛ با LAB_TZ می‌توان
+    وقت محلی را تنظیم کرد. برای استفاده از ساعت سیستم: LAB_TZ=local
+    """
+    tzname = os.environ.get('LAB_TZ', 'Asia/Tehran').strip()
+    if tzname.lower() in ('', 'local', 'system'):
+        return datetime.now()
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo(tzname)).replace(tzinfo=None)
+    except Exception:
+        pass
+    try:
+        offset = int(os.environ.get('LAB_TZ_OFFSET', '210'))
+    except Exception:
+        offset = 210
+    return datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=offset)
+
+
 def now():
-    return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    return _lab_now().strftime('%Y-%m-%d %H:%M:%S')
 
 
 def today():
-    return datetime.now().strftime('%Y-%m-%d')
+    return _lab_now().strftime('%Y-%m-%d')
+
+
+# ---------------------------------------------------------------------------
+# تاریخ شمسی (جلالی)
+# ---------------------------------------------------------------------------
+J_MONTHS = ['فروردین', 'اردیبهشت', 'خرداد', 'تیر', 'مرداد', 'شهریور',
+            'مهر', 'آبان', 'آذر', 'دی', 'بهمن', 'اسفند']
+_FA_DIGITS = str.maketrans('0123456789', '۰۱۲۳۴۵۶۷۸۹')
+_J_STAMP = re.compile(r'^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{2}):(\d{2}))?')
+
+
+def fa_digits(v):
+    return str(v).translate(_FA_DIGITS)
+
+
+def g2j(gy, gm, gd):
+    """تبدیل تاریخ میلادی به شمسی."""
+    g_d_m = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
+    gy2 = gy + 1 if gm > 2 else gy
+    days = (355666 + (365 * gy) + ((gy2 + 3) // 4) - ((gy2 + 99) // 100)
+            + ((gy2 + 399) // 400) + gd + g_d_m[gm - 1])
+    jy = -1595 + (33 * (days // 12053))
+    days %= 12053
+    jy += 4 * (days // 1461)
+    days %= 1461
+    if days > 365:
+        jy += (days - 1) // 365
+        days = (days - 1) % 365
+    if days < 186:
+        jm = 1 + (days // 31)
+        jd = 1 + (days % 31)
+    else:
+        jm = 7 + ((days - 186) // 30)
+        jd = 1 + ((days - 186) % 30)
+    return jy, jm, jd
+
+
+def j2g(jy, jm, jd):
+    """تبدیل تاریخ شمسی به میلادی."""
+    jy += 1595
+    days = (-355668 + (365 * jy) + ((jy // 33) * 8) + (((jy % 33) + 3) // 4) + jd
+            + ((jm - 1) * 31 if jm < 7 else ((jm - 7) * 30) + 186))
+    gy = 400 * (days // 146097)
+    days %= 146097
+    if days > 36524:
+        days -= 1
+        gy += 100 * (days // 36524)
+        days %= 36524
+        if days >= 365:
+            days += 1
+    gy += 4 * (days // 1461)
+    days %= 1461
+    if days > 365:
+        gy += (days - 1) // 365
+        days = (days - 1) % 365
+    gd = days + 1
+    leap = (gy % 4 == 0 and gy % 100 != 0) or (gy % 400 == 0)
+    sal_a = [0, 31, 29 if leap else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    gm = 0
+    while gm < 13 and gd > sal_a[gm]:
+        gd -= sal_a[gm]
+        gm += 1
+    return gy, gm, gd
+
+
+def jmonth_len(jy, jm):
+    if jm <= 6:
+        return 31
+    if jm <= 11:
+        return 30
+    g = j2g(jy, 12, 30)
+    return 30 if g2j(*g) == (jy, 12, 30) else 29
+
+
+def jdate(value, with_time=True):
+    """نمایش شمسی یک تاریخ/زمان میلادی (ISO) با ارقام فارسی."""
+    if value is None or value == '':
+        return '—'
+    txt = str(value).strip()
+    m = _J_STAMP.match(txt)
+    if not m:
+        return txt
+    gy, gm, gd = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    if not (1 <= gm <= 12 and 1 <= gd <= 31):
+        return txt
+    jy, jm, jd = g2j(gy, gm, gd)
+    out = f'{jy:04d}/{jm:02d}/{jd:02d}'
+    if with_time and m.group(4) is not None:
+        out += f' {m.group(4)}:{m.group(5)}'
+    return fa_digits(out)
+
+
+def jnow():
+    """مهر زمانی شمسی برای نام فایل‌ها (ارقام لاتین)."""
+    n = _lab_now()
+    jy, jm, jd = g2j(n.year, n.month, n.day)
+    return f'{jy:04d}{jm:02d}{jd:02d}-{n.strftime("%H%M")}'
 
 
 def err(m, c=400):
@@ -1206,8 +1324,8 @@ def export_data(u, args):
         res = x.get('res') or {}
         out.append([r['id'], STN.get(r['st'], r['st']), x.get('customer', ''), x.get('batch', ''),
                     x.get('test', ''), x.get('testStd', ''), x.get('prio', ''), x.get('analyst', ''),
-                    res.get('final', ''), x.get('testUnit', ''), r['created_at'] or '',
-                    r['updated_at'] or '', (x.get('note') or '').replace('\n', ' ')])
+                    res.get('final', ''), x.get('testUnit', ''), jdate(r['created_at']),
+                    jdate(r['updated_at']), (x.get('note') or '').replace('\n', ' ')])
     # جلوگیری از تزریق فرمول در Excel/CSV (مقادیر شروع‌شده با = + - @)
     return [[("'" + v if isinstance(v, str) and v[:1] in ('=', '+', '-', '@', '\t', '\r') else v)
              for v in row] for row in out]
@@ -1222,7 +1340,7 @@ def export_csv():
     for row in rows:
         w.writerow(row)
     data = '\ufeff' + buf.getvalue()
-    fn = f'kimiaran-requests-{datetime.now().strftime("%Y%m%d-%H%M")}.csv'
+    fn = f'kimiaran-requests-{jnow()}.csv'
     return Response(data, mimetype='text/csv; charset=utf-8',
                     headers={'Content-Disposition': f'attachment; filename="{fn}"'})
 
@@ -1265,7 +1383,7 @@ def export_xlsx():
     bio = io.BytesIO()
     wb.save(bio)
     bio.seek(0)
-    fn = f'kimiaran-requests-{datetime.now().strftime("%Y%m%d-%H%M")}.xlsx'
+    fn = f'kimiaran-requests-{jnow()}.xlsx'
     return Response(bio.getvalue(),
                     mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                     headers={'Content-Disposition': f'attachment; filename="{fn}"'})
@@ -1547,7 +1665,7 @@ def request_print(i):
         for p in params) or f'<tr><td>{h(x.get("test"))}</td><td>{h(res.get("final"))}</td><td>{h(x.get("testUnit"))}</td></tr>'
     events = db().execute("select * from events where request_id=? order by id", (i,)).fetchall()
     timeline = ''.join(
-        f'<tr><td>{h(e["at"])}</td><td>{h(LABEL.get(e["role"], e["role"]))} — {h(e["actor"])}</td>'
+        f'<tr><td>{h(jdate(e["at"]))}</td><td>{h(LABEL.get(e["role"], e["role"]))} — {h(e["actor"])}</td>'
         f'<td>{h(e["action"])}{(" — " + h(e["detail"])) if e["detail"] else ""}</td></tr>'
         for e in events)
     body = f'''
@@ -1561,7 +1679,7 @@ def request_print(i):
 <div><b>آزمون</b>{h(x.get("test"))}</div>
 <div><b>استاندارد</b>{h(x.get("testStd"))}</div>
 <div><b>تعداد نمونه</b>{h(x.get("ns"))}</div>
-<div><b>تاریخ ثبت</b>{h(r["created_at"])}</div>
+<div><b>تاریخ ثبت</b>{h(jdate(r["created_at"]))}</div>
 <div><b>کارشناس</b>{h(x.get("analyst"))}</div>
 <div><b>شرایط محیطی</b>{h(res.get("env") or x.get("testEnv"))}</div>
 </div>
@@ -1573,7 +1691,7 @@ def request_print(i):
 <div class="sign"><div>کارشناس آزمون<br>{h(x.get("analyst"))}</div>
 <div>مسئول آزمون<br>{h("")}</div><div>سرپرست آزمایشگاه<br>{h("")}</div></div>
 <div class="foot"><span>این گزارش از سامانه ثبت و پیگیری آزمون کیمیاآران صادر شده است.</span>
-<span>تاریخ چاپ: {h(now())}</span></div>'''
+<span>تاریخ چاپ: {h(jdate(now()))}</span></div>'''
     return Response(print_shell(f'گزارش نتیجه آزمون #{i}', body), mimetype='text/html')
 
 
@@ -1598,7 +1716,7 @@ def invoice_print(iid):
 <div class="head"><div><div class="brand">آزمایشگاه کیمیاآران</div>
 <div class="sub">پیش‌فاکتور / صورتحساب خدمات آزمون</div></div>
 <div style="text-align:left"><div class="sub">شماره سند</div><div style="font-size:20px;font-weight:800">{inv["id"]}</div></div></div>
-<div class="meta"><div><b>مشتری</b>{h(inv["customer"])}</div><div><b>تاریخ صدور</b>{h(inv["created_at"])}</div>
+<div class="meta"><div><b>مشتری</b>{h(inv["customer"])}</div><div><b>تاریخ صدور</b>{h(jdate(inv["created_at"]))}</div>
 <div><b>درخواست</b>{h("#" + str(inv["request_id"] or "-"))}</div><div><b>وضعیت</b>{h(status)}</div>
 <div><b>بچ نامبر</b>{h(x.get("batch"))}</div><div><b>آزمون</b>{h(x.get("test"))}</div></div>
 <table><tr><th>شرح</th><th>مبلغ (ریال)</th></tr>
@@ -1606,7 +1724,7 @@ def invoice_print(iid):
 <tr><th>جمع کل</th><th>{int(inv["amount"]):,} ریال</th></tr></table>
 {f'<div class="note">{h(inv["note"])}</div>' if inv["note"] else ""}
 <div class="sign"><div>مهر و امضای آزمایشگاه</div><div>مشتری</div><div>واحد مالی</div></div>
-<div class="foot"><span>سامانه آزمایشگاه کیمیاآران</span><span>{h(now())}</span></div>'''
+<div class="foot"><span>سامانه آزمایشگاه کیمیاآران</span><span>{h(jdate(now()))}</span></div>'''
     return Response(print_shell(f'صورتحساب #{iid}', body), mimetype='text/html')
 
 

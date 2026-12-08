@@ -62,6 +62,7 @@ const ICON = {
   arrowRight: '<path d="M9 6l6 6-6 6"/>',
   arrowLeft: '<path d="m15 6-6 6 6 6"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  calendar: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M8 2v4M16 2v4M3 10h18"/>',
   alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/>',
   message: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/>',
@@ -88,21 +89,274 @@ const esc = v => String(v === undefined || v === null ? '' : v)
 const val = sel => { const el = $(sel); return el ? el.value.trim() : ''; };
 const faNum = n => { const x = Number(n); return Number.isFinite(x) ? x.toLocaleString('fa-IR') : '—'; };
 const money = n => faNum(n) + ' ریال';
+
+/* --------------------------------------------------------------------------
+   تاریخ شمسی (جلالی) — تبدیل، نمایش و تقویم
+   -------------------------------------------------------------------------- */
+const J_MONTHS = ['فروردین', 'اردیبهشت', 'خرداد', 'تیر', 'مرداد', 'شهریور',
+  'مهر', 'آبان', 'آذر', 'دی', 'بهمن', 'اسفند'];
+const J_WEEK = ['ش', 'ی', 'د', 'س', 'چ', 'پ', 'ج'];
+const FA_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
+const AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
+const pad2 = n => (Number(n) < 10 ? '0' : '') + Number(n);
+const faDigits = v => String(v).replace(/[0-9]/g, d => FA_DIGITS.charAt(+d));
+const enDigits = v => String(v)
+  .replace(/[۰-۹]/g, d => String(FA_DIGITS.indexOf(d)))
+  .replace(/[٠-٩]/g, d => String(AR_DIGITS.indexOf(d)));
+
+function g2j(gy, gm, gd) {
+  const gdm = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+  const gy2 = gm > 2 ? gy + 1 : gy;
+  let days = 355666 + 365 * gy + Math.floor((gy2 + 3) / 4) - Math.floor((gy2 + 99) / 100) +
+    Math.floor((gy2 + 399) / 400) + gd + gdm[gm - 1];
+  let jy = -1595 + 33 * Math.floor(days / 12053);
+  days %= 12053;
+  jy += 4 * Math.floor(days / 1461);
+  days %= 1461;
+  if (days > 365) { jy += Math.floor((days - 1) / 365); days = (days - 1) % 365; }
+  let jm, jd;
+  if (days < 186) { jm = 1 + Math.floor(days / 31); jd = 1 + (days % 31); }
+  else { jm = 7 + Math.floor((days - 186) / 30); jd = 1 + ((days - 186) % 30); }
+  return [jy, jm, jd];
+}
+
+function j2g(jy, jm, jd) {
+  jy += 1595;
+  let days = -355668 + 365 * jy + Math.floor(jy / 33) * 8 + Math.floor(((jy % 33) + 3) / 4) + jd +
+    (jm < 7 ? (jm - 1) * 31 : (jm - 7) * 30 + 186);
+  let gy = 400 * Math.floor(days / 146097);
+  days %= 146097;
+  if (days > 36524) {
+    days -= 1;
+    gy += 100 * Math.floor(days / 36524);
+    days %= 36524;
+    if (days >= 365) days += 1;
+  }
+  gy += 4 * Math.floor(days / 1461);
+  days %= 1461;
+  if (days > 365) { gy += Math.floor((days - 1) / 365); days = (days - 1) % 365; }
+  let gd = days + 1;
+  const leap = (gy % 4 === 0 && gy % 100 !== 0) || gy % 400 === 0;
+  const sal = [0, 31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  let gm = 0;
+  while (gm < 13 && gd > sal[gm]) { gd -= sal[gm]; gm += 1; }
+  return [gy, gm, gd];
+}
+
+function jMonthLen(jy, jm) {
+  if (jm <= 6) return 31;
+  if (jm <= 11) return 30;
+  const g = j2g(jy, 12, 30);
+  const b = g2j(g[0], g[1], g[2]);
+  return (b[0] === jy && b[1] === 12 && b[2] === 30) ? 30 : 29;
+}
+
+function isoParts(v) {
+  const m = String(v === undefined || v === null ? '' : v).trim()
+    .match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{2}):(\d{2}))?/);
+  return m ? { y: +m[1], m: +m[2], d: +m[3], hh: m[4] || '', mm: m[5] || '' } : null;
+}
+function isoToJText(iso) {
+  const p = isoParts(iso);
+  if (!p) return '';
+  const j = g2j(p.y, p.m, p.d);
+  return faDigits(j[0] + '/' + pad2(j[1]) + '/' + pad2(j[2]));
+}
+function jToISO(jy, jm, jd) {
+  const g = j2g(jy, jm, jd);
+  return g[0] + '-' + pad2(g[1]) + '-' + pad2(g[2]);
+}
+function jdParse(text) {
+  const t = enDigits(text).trim();
+  if (!t) return null;
+  const m = t.match(/^(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})$/);
+  if (!m) return null;
+  const jy = +m[1], jm = +m[2], jd = +m[3];
+  if (jy < 1250 || jy > 1600 || jm < 1 || jm > 12 || jd < 1 || jd > jMonthLen(jy, jm)) return null;
+  return [jy, jm, jd];
+}
+function jdText(jy, jm, jd) { return faDigits(jy + '/' + pad2(jm) + '/' + pad2(jd)); }
+function todayJ() {
+  const n = new Date();
+  return g2j(n.getFullYear(), n.getMonth() + 1, n.getDate());
+}
+
+/* مقدار ISO یک ورودی تاریخ شمسی: '' خالی، null نامعتبر، در غیر این صورت YYYY-MM-DD */
+function jdISO(sel) {
+  const el = typeof sel === 'string' ? $(sel) : sel;
+  if (!el) return '';
+  const raw = enDigits(el.value).trim();
+  if (!raw) return '';
+  const j = jdParse(raw);
+  return j ? jToISO(j[0], j[1], j[2]) : null;
+}
+
 function fmtDate(v) {
   if (!v) return '—';
-  const d = new Date(String(v).replace(' ', 'T'));
-  if (isNaN(d.getTime())) return String(v);
-  try {
-    return d.toLocaleString('fa-IR', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
-  } catch (e) { return String(v); }
+  const p = isoParts(v);
+  if (!p) {
+    const d = new Date(v);
+    if (isNaN(d.getTime())) return String(v);
+    const j = g2j(d.getFullYear(), d.getMonth() + 1, d.getDate());
+    return faDigits(j[0] + '/' + pad2(j[1]) + '/' + pad2(j[2]) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()));
+  }
+  const j = g2j(p.y, p.m, p.d);
+  return faDigits(j[0] + '/' + pad2(j[1]) + '/' + pad2(j[2]) + (p.hh ? ' ' + p.hh + ':' + p.mm : ''));
 }
 function fmtDateOnly(v) {
   if (!v) return '—';
-  const d = new Date(String(v).replace(' ', 'T'));
-  if (isNaN(d.getTime())) return String(v);
-  try { return d.toLocaleDateString('fa-IR', { year: 'numeric', month: '2-digit', day: '2-digit' }); }
-  catch (e) { return String(v); }
+  const p = isoParts(v);
+  if (!p) return fmtDate(v);
+  const j = g2j(p.y, p.m, p.d);
+  return faDigits(j[0] + '/' + pad2(j[1]) + '/' + pad2(j[2]));
 }
+
+/* ---------- تقویم شمسی (پاپ‌آپ) ---------- */
+let jdpEl = null, jdpTarget = null, jdpView = null;
+
+function ensureJdp() {
+  if (jdpEl && jdpEl.isConnected) return jdpEl;
+  const el = document.createElement('div');
+  el.className = 'jdp';
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-label', 'تقویم شمسی');
+  document.body.appendChild(el);
+  el.addEventListener('click', ev => {
+    const b = ev.target.closest('[data-jdp]');
+    if (!b) return;
+    const act = b.dataset.jdp;
+    if (act === 'prev') jdpShift(-1, 0);
+    else if (act === 'next') jdpShift(1, 0);
+    else if (act === 'prevy') jdpShift(0, -1);
+    else if (act === 'nexty') jdpShift(0, 1);
+    else if (act === 'today') jdpPick(todayJ());
+    else if (act === 'day') jdpPick([+b.dataset.y, +b.dataset.m, +b.dataset.d]);
+  });
+  jdpEl = el;
+  return el;
+}
+
+function jdpShift(dm, dy) {
+  if (!jdpView) return;
+  let y = jdpView[0] + dy, m = jdpView[1] + dm;
+  if (m < 1) { m = 12; y -= 1; }
+  if (m > 12) { m = 1; y += 1; }
+  jdpView = [y, m];
+  renderJdp();
+}
+
+function renderJdp() {
+  const el = ensureJdp();
+  const jy = jdpView[0], jm = jdpView[1];
+  const first = j2g(jy, jm, 1);
+  const wd = (new Date(first[0], first[1] - 1, first[2]).getDay() + 1) % 7;
+  const len = jMonthLen(jy, jm);
+  const tj = todayJ();
+  const sel = jdpTarget ? jdParse(jdpTarget.value) : null;
+  let cells = '';
+  for (let i = 0; i < wd; i++) cells += '<span class="jdp-d empty"></span>';
+  for (let d = 1; d <= len; d++) {
+    const isToday = tj[0] === jy && tj[1] === jm && tj[2] === d;
+    const isSel = !!sel && sel[0] === jy && sel[1] === jm && sel[2] === d;
+    cells += '<button type="button" class="jdp-d' + (isToday ? ' today' : '') + (isSel ? ' sel' : '') +
+      '" data-jdp="day" data-y="' + jy + '" data-m="' + jm + '" data-d="' + d + '">' + faDigits(d) + '</button>';
+  }
+  el.innerHTML =
+    '<div class="jdp-head">' +
+    '<button type="button" data-jdp="prevy" title="سال قبل">«</button>' +
+    '<button type="button" data-jdp="prev" title="ماه قبل">‹</button>' +
+    '<span class="jdp-title">' + J_MONTHS[jm - 1] + ' ' + faDigits(jy) + '</span>' +
+    '<button type="button" data-jdp="next" title="ماه بعد">›</button>' +
+    '<button type="button" data-jdp="nexty" title="سال بعد">»</button>' +
+    '</div>' +
+    '<div class="jdp-week">' + J_WEEK.map(w => '<span>' + w + '</span>').join('') + '</div>' +
+    '<div class="jdp-grid">' + cells + '</div>' +
+    '<div class="jdp-foot"><button type="button" data-jdp="today">امروز: ' + jdText(tj[0], tj[1], tj[2]) + '</button></div>';
+}
+
+function positionJdp() {
+  if (!jdpEl || !jdpTarget) return;
+  const wrap = jdpTarget.closest('.jdate') || jdpTarget;
+  const r = wrap.getBoundingClientRect();
+  const w = jdpEl.offsetWidth || 296, h = jdpEl.offsetHeight || 330;
+  let left = Math.min(r.left, window.innerWidth - w - 8);
+  left = Math.max(8, left);
+  let top = r.bottom + 6;
+  if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 6);
+  jdpEl.style.left = left + 'px';
+  jdpEl.style.top = top + 'px';
+}
+
+function openJdp(input) {
+  const el = ensureJdp();
+  // داخل دیالوگ باز، عناصر بیرون از dialog غیرفعال (inert) هستند؛
+  // بنابراین تقویم را داخل همان دیالوگ قرار می‌دهیم.
+  const host = input.closest('dialog') || document.body;
+  if (el.parentElement !== host) host.appendChild(el);
+  jdpTarget = input;
+  const j = jdParse(input.value) || todayJ();
+  jdpView = [j[0], j[1]];
+  renderJdp();
+  el.classList.add('open');
+  positionJdp();
+  window.addEventListener('scroll', closeJdp, true);
+  window.addEventListener('resize', positionJdp);
+  document.addEventListener('keydown', jdpKey, true);
+  setTimeout(() => { if (jdpEl) document.addEventListener('pointerdown', jdpOutside, true); }, 0);
+}
+
+function closeJdp() {
+  if (!jdpEl) return;
+  jdpEl.classList.remove('open');
+  if (jdpEl.parentElement && jdpEl.parentElement.tagName === 'DIALOG') {
+    document.body.appendChild(jdpEl);
+  }
+  window.removeEventListener('scroll', closeJdp, true);
+  window.removeEventListener('resize', positionJdp);
+  document.removeEventListener('keydown', jdpKey, true);
+  document.removeEventListener('pointerdown', jdpOutside, true);
+  jdpTarget = null;
+}
+
+function jdpKey(e) {
+  if (e.key === 'Escape') { closeJdp(); }
+}
+
+function jdpOutside(e) {
+  if (!jdpEl) return;
+  if (jdpEl.contains(e.target)) return;
+  if (jdpTarget && (e.target === jdpTarget || (jdpTarget.parentNode && jdpTarget.parentNode.contains(e.target)))) return;
+  closeJdp();
+}
+
+function jdpPick(j) {
+  if (!jdpTarget) return;
+  const input = jdpTarget;
+  input.value = jdText(j[0], j[1], j[2]);
+  input.dataset.iso = jToISO(j[0], j[1], j[2]);
+  closeJdp();
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  input.focus();
+}
+
+document.addEventListener('click', e => {
+  const btn = e.target.closest ? e.target.closest('.jdate-btn') : null;
+  if (!btn) return;
+  e.preventDefault();
+  const input = btn.parentNode.querySelector('input[data-jdate]');
+  if (input) openJdp(input);
+});
+document.addEventListener('focusin', e => {
+  const el = e.target;
+  if (el && el.matches && el.matches('input[data-jdate]') && !el.value.trim()) openJdp(el);
+});
+document.addEventListener('blur', e => {
+  const el = e.target;
+  if (!el || !el.matches || !el.matches('input[data-jdate]')) return;
+  const j = jdParse(el.value);
+  if (j) el.value = jdText(j[0], j[1], j[2]);
+}, true);
 function fileSize(b) {
   b = Number(b) || 0;
   if (b < 1024) return faNum(b) + ' بایت';
@@ -767,8 +1021,8 @@ async function viewList(token, mode, q) {
     '<div class="field"><label>آزمون</label><select name="test">' + testOpts + '</select></div>' +
     '<div class="field"><label>اولویت</label><select name="priority">' + prioOpts + '</select></div>' +
     (isStaff() ? '<div class="field"><label>کارشناس</label><select name="analyst">' + analystOpts + '</select></div>' : '') +
-    '<div class="field"><label>از تاریخ</label><input type="date" name="from" value="' + esc(params.from || '') + '"></div>' +
-    '<div class="field"><label>تا تاریخ</label><input type="date" name="to" value="' + esc(params.to || '') + '"></div>' +
+    '<div class="field"><label>از تاریخ</label><div class="jdate"><input type="text" name="from" inputmode="numeric" autocomplete="off" data-jdate value="' + esc(isoToJText(params.from)) + '" placeholder="۱۴۰۵/۰۹/۱۷"><button type="button" class="jdate-btn" tabindex="-1" aria-label="انتخاب تاریخ از تقویم">' + ic('calendar') + '</button></div></div>' +
+    '<div class="field"><label>تا تاریخ</label><div class="jdate"><input type="text" name="to" inputmode="numeric" autocomplete="off" data-jdate value="' + esc(isoToJText(params.to)) + '" placeholder="۱۴۰۵/۰۹/۱۷"><button type="button" class="jdate-btn" tabindex="-1" aria-label="انتخاب تاریخ از تقویم">' + ic('calendar') + '</button></div></div>' +
     '<div class="field"><label>تعداد</label><select name="per">' + optionList([{ v: '25', t: '۲۵' }, { v: '50', t: '۵۰' }, { v: '100', t: '۱۰۰' }], apiParams.per || '25') + '</select></div>' +
     '<div class="field actions"><button class="btn" type="submit">اعمال فیلتر</button><a class="btn ghost" href="#' + base + '">پاک‌کردن</a></div>' +
     '</div></form>' +
@@ -783,10 +1037,19 @@ async function viewList(token, mode, q) {
     e.preventDefault();
     const fd = new FormData(e.target);
     const np = {};
-    ['q', 'status', 'test', 'priority', 'from', 'to', 'analyst', 'per'].forEach(k => {
+    ['q', 'status', 'test', 'priority', 'analyst', 'per'].forEach(k => {
       const v = String(fd.get(k) || '').trim();
       if (v) np[k] = v;
     });
+    let bad = '';
+    [['from', 'تاریخ شروع'], ['to', 'تاریخ پایان']].forEach(pair => {
+      const raw = enDigits(String(fd.get(pair[0]) || '')).trim();
+      if (!raw) return;
+      const j = jdParse(raw);
+      if (!j) { bad = bad || pair[1]; return; }
+      np[pair[0]] = jToISO(j[0], j[1], j[2]);
+    });
+    if (bad) { toast('قالب ' + bad + ' معتبر نیست؛ نمونه: ۱۴۰۵/۰۹/۱۷', 'err'); return; }
     go(listUrl(base, np));
   };
   const en = $('#extNew');
@@ -803,6 +1066,12 @@ async function viewList(token, mode, q) {
 function inputField(id, label, value, type, extra, req) {
   return '<div class="field"><label for="' + id + '">' + esc(label) + (req ? ' <span class="req">*</span>' : '') + '</label>' +
     '<input id="' + id + '" type="' + (type || 'text') + '" value="' + esc(value === undefined || value === null ? '' : value) + '" ' + (extra || '') + '></div>';
+}
+function dateField(id, label, isoValue, extra) {
+  return '<div class="field"><label for="' + id + '">' + esc(label) + '</label>' +
+    '<div class="jdate"><input id="' + id + '" type="text" inputmode="numeric" autocomplete="off" data-jdate' +
+    ' value="' + esc(isoToJText(isoValue)) + '" placeholder="۱۴۰۵/۰۹/۱۷" ' + (extra || '') + '>' +
+    '<button type="button" class="jdate-btn" tabindex="-1" aria-label="انتخاب تاریخ از تقویم">' + ic('calendar') + '</button></div></div>';
 }
 function selectField(id, label, items, value) {
   return '<div class="field"><label for="' + id + '">' + esc(label) + '</label><select id="' + id + '">' +
@@ -867,8 +1136,8 @@ async function viewEditor(token, id) {
     (isRD ? inputField('f_form', 'فرمول / ترکیب', r.form) : '') +
     inputField('f_ctl', 'شاهد / نمونه کنترل', r.ctl) +
     selectField('f_prio', 'اولویت', PRIORITIES, r.prio || 'عادی') +
-    (!isQC ? inputField('f_due', 'تاریخ تحویل نمونه', r.due, 'date') : '') +
-    (isSE ? inputField('f_need', 'تاریخ مورد نیاز', r.need, 'date') : '') +
+    (!isQC ? dateField('f_due', 'تاریخ تحویل نمونه', r.due) : '') +
+    (isSE ? dateField('f_need', 'تاریخ مورد نیاز', r.need) : '') +
     selectField('f_fmt', 'فرمت گزارش‌دهی', ['رسمی', 'غیر رسمی'], r.fmt || 'رسمی') +
     '</div>' +
     '<div class="hr"></div><div class="section-title">' + ic('message') + ' شرایط و توضیحات</div>' +
@@ -893,11 +1162,15 @@ async function viewEditor(token, id) {
 
   $$('[data-target]').forEach(btn => {
     btn.onclick = async () => {
+      const dueIso = jdISO('#f_due');
+      if (dueIso === null) { toast('تاریخ تحویل نمونه معتبر نیست؛ نمونه: ۱۴۰۵/۰۹/۱۷', 'err'); $('#f_due').focus(); return; }
+      const needIso = jdISO('#f_need');
+      if (needIso === null) { toast('تاریخ مورد نیاز معتبر نیست؛ نمونه: ۱۴۰۵/۰۹/۱۷', 'err'); $('#f_need').focus(); return; }
       const data = {
         kind: val('#f_kind') || 'محصولات', salon: val('#f_salon'), grade: val('#f_grade'),
         batch: val('#f_batch'), nb: val('#f_nb'), ns: val('#f_ns'), test: val('#f_test'),
         form: val('#f_form'), ctl: val('#f_ctl'), prio: val('#f_prio') || 'عادی',
-        due: val('#f_due'), need: val('#f_need'), fmt: val('#f_fmt') || 'رسمی',
+        due: dueIso || '', need: needIso || '', fmt: val('#f_fmt') || 'رسمی',
         cond: val('#f_cond'), note: val('#f_note'), customer: val('#f_customer')
       };
       if (!data.batch) { toast('بچ نامبر را وارد کنید.', 'err'); $('#f_batch').focus(); return; }
@@ -929,7 +1202,7 @@ function openExternalDialog() {
     '<div class="field span2"><label for="x_customer">نام مشتری / شرکت <span class="req">*</span></label><input id="x_customer"></div>' +
     '<div class="field"><label for="x_batch">بچ نامبر <span class="req">*</span></label><input id="x_batch"></div>' +
     '<div class="field"><label for="x_test">آزمون <span class="req">*</span></label><select id="x_test">' + optionList(names, '', 'انتخاب…') + '</select></div>' +
-    '<div class="field"><label for="x_need">تاریخ مورد نیاز</label><input id="x_need" type="date"></div>' +
+    '<div class="field"><label for="x_need">تاریخ مورد نیاز</label><div class="jdate"><input id="x_need" type="text" inputmode="numeric" autocomplete="off" data-jdate placeholder="۱۴۰۵/۰۹/۱۷"><button type="button" class="jdate-btn" tabindex="-1" aria-label="انتخاب تاریخ از تقویم">' + ic('calendar') + '</button></div></div>' +
     '<div class="field"><label for="x_amount">مبلغ پیش‌فاکتور (ریال)</label><input id="x_amount" type="number" min="0" step="1000" placeholder="۰"></div>' +
     '<div class="field span2"><label for="x_note">توضیحات</label><textarea id="x_note" rows="2"></textarea></div>' +
     '<div class="span2 note">با ثبت این فرم، درخواست مستقیماً به کارتابل مسئول آزمون می‌رود و در صورت وارد کردن مبلغ، پیش‌فاکتور صادر می‌شود.</div>' +
@@ -939,7 +1212,9 @@ function openExternalDialog() {
       d.querySelector('[data-x]').onclick = () => d.close();
       d.querySelector('#extForm').onsubmit = async e => {
         e.preventDefault();
-        const body = { ext: val('#x_customer'), batch: val('#x_batch'), test: val('#x_test'), need: val('#x_need'), amount: val('#x_amount'), note: val('#x_note') };
+        const needIso = jdISO('#x_need');
+        if (needIso === null) { toast('تاریخ مورد نیاز معتبر نیست؛ نمونه: ۱۴۰۵/۰۹/۱۷', 'err'); return; }
+        const body = { ext: val('#x_customer'), batch: val('#x_batch'), test: val('#x_test'), need: needIso || '', amount: val('#x_amount'), note: val('#x_note') };
         if (!body.ext || !body.batch || !body.test) { toast('نام مشتری، بچ و آزمون الزامی است.', 'err'); return; }
         const b = e.target.querySelector('button[type=submit]'); b.disabled = true;
         const r = await api('/api/requests', { method: 'POST', body: body });
