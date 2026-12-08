@@ -1,5 +1,22 @@
+# داده و تنظیمات محلی
 lims.db
+lims.db-wal
+lims.db-shm
+uploads/
 .secret_key
+.env
+
+# پایتون
 __pycache__/
 *.pyc
-.env
+.venv/
+venv/
+
+# سیستم‌عامل و ادیتور
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# خروجی تست
+.pytest_cache/

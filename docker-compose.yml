@@ -1,0 +1,38 @@
+services:
+  lims:
+    build: .
+    container_name: kimiaran-lims
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DB_PATH: /data/lims.db
+      UPLOAD_DIR: /data/uploads
+      TRUST_PROXY: "1"
+    volumes:
+      - lims-data:/data
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: kimiaran-nginx
+    restart: unless-stopped
+    depends_on:
+      - lims
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./deploy/certs:/etc/nginx/certs:ro
+    # برای دریافت گواهی Let's Encrypt می‌توانید certbot را جدا اجرا کنید.
+
+volumes:
+  lims-data:
