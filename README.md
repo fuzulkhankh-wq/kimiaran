@@ -135,6 +135,17 @@ docker compose up -d --build
 
 > Render Free برای دموی سریع راحت‌تر است، اما فایل SQLite و پیوست‌ها با هر ری‌استارت/دیپلوی پاک می‌شوند.
 
+### به‌روزرسانی نسخه روی سرور
+
+پس از هر تغییر در GitHub، روی سرور فقط این را اجرا کنید:
+
+```bash
+cd ~/kimiaran
+sh deploy/update.sh
+```
+
+اسکریپت خودش `git pull` و `pip install -r requirements.txt` را انجام می‌دهد. سپس در تب **Web** دکمه **Reload** را بزنید. فایل‌های `lims.db`، `uploads/` و `.env` دست‌نخورده می‌مانند.
+
 ---
 
 ## پشتیبان‌گیری

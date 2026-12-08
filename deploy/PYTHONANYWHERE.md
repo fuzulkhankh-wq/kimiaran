@@ -93,6 +93,13 @@ source .venv/bin/activate
 pip install -r requirements.txt   # فقط اگر requirements عوض شده
 ```
 
+یا از اسکریپت آماده استفاده کنید:
+
+```bash
+cd ~/kimiaran
+sh deploy/update.sh
+```
+
 سپس در تب Web دکمه **Reload** را بزنید.
 
 ---
