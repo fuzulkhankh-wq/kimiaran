@@ -127,6 +127,14 @@ docker compose up -d --build
 
 داده‌ها در volume با نام `lims-data` (دیتابیس و پیوست‌ها) نگهداری می‌شوند. برای HTTPS، گواهی‌ها را در `deploy/certs/` بگذارید و بلوک SSL فعال در `deploy/nginx.conf` را از حالت کامنت خارج کنید.
 
+### استقرار رایگان برای تست مشتری
+
+برای تست سریع بدون هزینه، **PythonAnywhere پلن Beginner** پیشنهاد می‌شود؛ دیسک پایدار دارد و داده‌های SQLite با ری‌استارت پاک نمی‌شوند. راهنمای کامل: [`deploy/PYTHONANYWHERE.md`](deploy/PYTHONANYWHERE.md)
+
+خلاصه: مخزن را در Bash console کلون کنید، `.env` بسازید، یک وب‌اپ Manual با virtualenv پروژه بسازید و محتوای `deploy/pythonanywhere_wsgi.py` را در فایل WSGI قرار دهید.
+
+> Render Free برای دموی سریع راحت‌تر است، اما فایل SQLite و پیوست‌ها با هر ری‌استارت/دیپلوی پاک می‌شوند.
+
 ---
 
 ## پشتیبان‌گیری
