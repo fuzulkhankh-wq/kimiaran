@@ -41,14 +41,20 @@ if not exist ".env" (
   copy ".env.example" ".env" >nul
 )
 
+rem خواندن پورت از فایل .env ؛ اگر نبود 8000
+set "APP_PORT="
+for /f "usebackq tokens=1,* delims==" %%A in (`findstr /b /i "PORT=" ".env" 2^>nul`) do set "APP_PORT=%%B"
+if not defined APP_PORT set "APP_PORT=8000"
+set "APP_PORT=%APP_PORT: =%"
+
 echo.
 echo ============================================================
-echo   Kimiaran LIMS is starting at:  http://127.0.0.1:8000
-echo   Login: admin / admin  (change the password on first login)
+echo   Kimiaran LIMS is starting at:  http://127.0.0.1:%APP_PORT%
+echo   Login: admin / admin  - change the password on first login
 echo   To stop the server: press Ctrl+C in this window.
 echo ============================================================
 echo.
-start "" "http://127.0.0.1:8000"
+if not "%NO_BROWSER%"=="1" start "" "http://127.0.0.1:%APP_PORT%"
 ".venv\Scripts\python.exe" server.py
 echo.
 echo Server stopped.
