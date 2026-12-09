@@ -102,13 +102,19 @@ STN = {
 ST_ORDER = {k: i for i, k in enumerate(['draft', 'sup', 'off', 'an', 'offR', 'supR', 'cust', 'done'])}
 PRIORITIES = ('عادی', 'فوری')
 DEFAULT_CAT = [
-    {'n': 'رئومتری', 'std': 'ASTM D5099', 'unit': 'dNm', 'params': ['F.T', 'S.T', 'Torq max'],
-     'env': '23±2°C', 'cost': 1200000, 'iso': True},
-    {'n': 'سختی', 'std': 'ISO 868', 'unit': 'Shore A', 'params': [], 'env': '23°C',
-     'cost': 300000, 'iso': False},
-    {'n': 'کشش', 'std': 'ISO 37', 'unit': 'MPa', 'params': ['T1', 'T2', 'T3'], 'env': '23°C',
-     'cost': 800000, 'iso': True},
+    {'n': 'رئومتری', 'sci': 'Rheometry', 'abbr': 'RHEO', 'std': 'ASTM D5099', 'unit': 'dNm',
+     'params': ['F.T', 'S.T', 'Torq max'], 'env': '23±2°C', 'cost': 1200000,
+     'unc': '±2%', 'range': '5–80 dNm', 'formula': 'mean', 'iso': True},
+    {'n': 'سختی', 'sci': 'Hardness', 'abbr': 'HARD', 'std': 'ISO 868', 'unit': 'Shore A',
+     'params': [], 'env': '23°C', 'cost': 300000, 'unc': '±1 Shore A', 'range': '40–90',
+     'formula': '', 'iso': False},
+    {'n': 'کشش', 'sci': 'Tensile', 'abbr': 'TENS', 'std': 'ISO 37', 'unit': 'MPa',
+     'params': ['T1', 'T2', 'T3'], 'env': '23°C', 'cost': 800000, 'unc': '±0.5 MPa',
+     'range': '10–30 MPa', 'formula': 'mean', 'iso': True},
 ]
+DEFAULT_SALONS = ['سالن ۱', 'سالن ۲', 'سالن ۳']
+DEFAULT_GRADES = ['درجه ۱', 'درجه ۲', 'درجه ۳', 'A', 'B', 'C']
+DEFAULT_MATERIALS = ['پیگمنت', 'رزین', 'حلال', 'افزودنی', 'فیلر', 'کائوچو', 'روغن']
 DEFAULT_USERS = [
     ('admin', 'سرپرست آزمایشگاه', 'sup'),
 ]
@@ -117,7 +123,7 @@ TR = {
              ('cust', 'done'), ('cust', 'sup')},
     'sup': {('sup', 'off'), ('sup', 'draft'), ('sup', 'sup'),
             ('supR', 'cust'), ('supR', 'offR')},
-    'off': {('off', 'an'), ('off', 'draft'), ('offR', 'supR'), ('offR', 'an')},
+    'off': {('off', 'an'), ('off', 'draft'), ('off', 'sup'), ('offR', 'supR'), ('offR', 'an')},
     'an': {('an', 'offR')},
 }
 ALLOWED_EXT = {'.pdf', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.tif', '.tiff',
@@ -203,10 +209,15 @@ def init():
         'batch': 'text', 'test': 'text', 'customer_name': 'text', 'analyst': 'text',
         'analyst_user': 'text', 'prio': 'text', 'has_result': 'integer default 0',
         'result_final': 'real', 'result_date': 'text', 'created_at': 'text', 'updated_at': 'text',
+        'req_no': 'text',
     }
     for k, typ in req_add.items():
         if k not in req_cols:
             con.execute(f'alter table requests add column {k} {typ}')
+    inv_cols = {r[1] for r in con.execute('PRAGMA table_info(invoices)').fetchall()}
+    if 'archived' not in inv_cols:
+        con.execute('alter table invoices add column archived text')
+    con.execute('create index if not exists ix_req_reqno on requests(req_no)')
     user_cols = {r[1] for r in con.execute('PRAGMA table_info(users)').fetchall()}
     for k, typ in {'active': 'integer default 1', 'created_at': 'text'}.items():
         if k not in user_cols:
@@ -225,7 +236,7 @@ def init():
 
     # مهاجرت و پر کردن ستون‌های جستجو از JSON — فقط یک بار
     ver = con.execute("select v from kv where k='schema'").fetchone()
-    if not ver or int(ver['v']) < 2:
+    if not ver or int(ver['v']) < 3:
         rows = con.execute('select id,data,st,by,created_at from requests').fetchall()
         for r in rows:
             try:
@@ -241,13 +252,14 @@ def init():
             res = d.get('res') or {}
             created = (d.get('date') or r['created_at'] or now())[:19]
             con.execute('''update requests set batch=?,test=?,customer_name=?,analyst=?,analyst_user=?,
-                           prio=?,has_result=?,result_final=?,result_date=?,created_at=?,updated_at=? where id=?''',
+                           prio=?,has_result=?,result_final=?,result_date=?,created_at=?,updated_at=?,
+                           req_no=? where id=?''',
                         (str(d.get('batch') or '')[:200], str(d.get('test') or '')[:200],
                          str(customer)[:200], str(analyst)[:200], au,
                          d.get('prio') if d.get('prio') in PRIORITIES else 'عادی',
                          1 if res else 0, res.get('final'), res.get('date'),
-                         created, created, r['id']))
-        con.execute("insert or replace into kv values('schema','2')")
+                         created, created, str(d.get('req_no') or '')[:100], r['id']))
+        con.execute("insert or replace into kv values('schema','3')")
 
     con.commit()
     con.close()
@@ -296,6 +308,21 @@ _J_STAMP = re.compile(r'^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{2}):(\d{2}))?')
 
 def fa_digits(v):
     return str(v).translate(_FA_DIGITS)
+
+
+def num_fa(v, digits=3):
+    """نمایش عدد با جداکننده هزارگان و ارقام فارسی."""
+    try:
+        f = float(v)
+    except Exception:
+        return html.escape(str(v if v is not None else ''))
+    if not math.isfinite(f):
+        return '—'
+    if f.is_integer():
+        t = f'{int(f):,}'
+    else:
+        t = f'{f:,.{digits}f}'.rstrip('0').rstrip('.')
+    return fa_digits(t)
 
 
 def g2j(gy, gm, gd):
@@ -476,7 +503,40 @@ def apply_test_snapshot(x):
         x['testEnv'] = c.get('env', '')
         x['testCost'] = c.get('cost', 0)
         x['testIso'] = bool(c.get('iso'))
+        x['testSci'] = c.get('sci', '')
+        x['testAbbr'] = c.get('abbr', '')
+        x['testUnc'] = c.get('unc', '')
+        x['testRange'] = c.get('range', '')
+        x['testFormula'] = c.get('formula', '')
     return x
+
+
+def calc_final(formula, params, default):
+    """محاسبه نتیجه نهایی از فرمول کاتالوگ (میانگین/جمع/بیشینه/کمینه یا عبارت ریاضی)."""
+    if not params:
+        return default
+    vals = {p['n']: p['v'] for p in params}
+    f = (formula or '').strip()
+    low = f.lower()
+    try:
+        if low in ('', 'mean', 'avg', 'average'):
+            return sum(vals.values()) / len(vals)
+        if low == 'sum':
+            return sum(vals.values())
+        if low == 'max':
+            return max(vals.values())
+        if low == 'min':
+            return min(vals.values())
+        expr = f
+        for name in sorted(vals, key=len, reverse=True):
+            expr = expr.replace(name, '(' + repr(float(vals[name])) + ')')
+        if not re.fullmatch(r'[0-9eE+\-*/().,\s]+', expr):
+            return default
+        out = eval(expr, {'__builtins__': {}}, {})  # فقط اعداد و عملگرها باقی می‌ماند
+        out = float(out)
+        return out if math.isfinite(out) else default
+    except Exception:
+        return default
 
 
 # ---------------------------------------------------------------------------
@@ -883,7 +943,8 @@ def user_delete(u):
 # ---------------------------------------------------------------------------
 @app.get('/api/catalog')
 def cat_get():
-    return jsonify(items=catalog())
+    return jsonify(items=catalog(), salons=DEFAULT_SALONS, grades=DEFAULT_GRADES,
+                   materials=DEFAULT_MATERIALS)
 
 
 @app.put('/api/catalog')
@@ -908,9 +969,12 @@ def cat_put():
         if not isinstance(params, list):
             return err('پارامترها نامعتبر است')
         out.append({
-            'n': name, 'std': s(c.get('std'), 80), 'unit': s(c.get('unit'), 30),
+            'n': name, 'sci': s(c.get('sci'), 120), 'abbr': s(c.get('abbr'), 40),
+            'std': s(c.get('std'), 80), 'unit': s(c.get('unit'), 30),
             'params': [s(x, 40) for x in params][:20], 'env': s(c.get('env'), 80),
-            'cost': max(0.0, as_float(c.get('cost'), 0) or 0), 'iso': bool(c.get('iso')),
+            'cost': max(0.0, as_float(c.get('cost'), 0) or 0),
+            'unc': s(c.get('unc'), 80), 'range': s(c.get('range'), 120),
+            'formula': s(c.get('formula'), 200), 'iso': bool(c.get('iso')),
         })
     db().execute("update kv set v=? where k='cat'", (json.dumps(out, ensure_ascii=False),))
     db().commit()
@@ -918,11 +982,39 @@ def cat_put():
 
 
 # ---------------------------------------------------------------------------
+# پیشنهادهای خودکار (Auto-complete) از سوابق
+# ---------------------------------------------------------------------------
+@app.get('/api/suggestions')
+def suggestions():
+    clause, params = scope_for(g.u)
+    rows = db().execute(
+        f'select data from requests where {clause} order by id desc limit 500', params).fetchall()
+    keys = ('batch', 'salon', 'grade', 'material', 'customer', 'cond', 'ctl', 'form',
+            'req_no', 'note')
+    out = {k: [] for k in keys}
+    seen = {k: set() for k in keys}
+    for row in rows:
+        try:
+            d = json.loads(row['data'])
+        except Exception:
+            continue
+        for k in keys:
+            v = d.get(k)
+            if isinstance(v, str):
+                v = v.strip()
+                if v and v not in seen[k] and len(out[k]) < 50:
+                    seen[k].add(v)
+                    out[k].append(v)
+    return jsonify(items=out, salons=DEFAULT_SALONS, grades=DEFAULT_GRADES,
+                   materials=DEFAULT_MATERIALS)
+
+
+# ---------------------------------------------------------------------------
 # درخواست‌ها
 # ---------------------------------------------------------------------------
-CF = ['kind', 'salon', 'grade', 'batch', 'nb', 'ns', 'test', 'form', 'ctl', 'prio',
-      'due', 'need', 'fmt', 'cond', 'note', 'customer']
-SUP_EXT_FIELDS = ['batch', 'test', 'note', 'need', 'amount']
+CF = ['kind', 'salon', 'grade', 'material', 'batch', 'nb', 'ns', 'test', 'form', 'ctl', 'prio',
+      'due', 'need', 'fmt', 'cond', 'note', 'customer', 'req_no']
+SUP_EXT_FIELDS = ['batch', 'test', 'note', 'need', 'due', 'amount', 'req_no']
 
 
 def clean(d, keys):
@@ -941,6 +1033,22 @@ def scope_for(u):
     return '1=1', []
 
 
+def batch_full(x):
+    """مجموعه فیلدهای ستاره‌دار QC که در مراحل بعد به‌عنوان «بچ نامبر» خوانده می‌شود."""
+    if x.get('kind') == 'محصولات' and (x.get('salon') or x.get('grade')):
+        parts = [x.get('salon'), x.get('grade'), x.get('batch')]
+        extra = []
+        if x.get('nb'):
+            extra.append(f"تعداد بچ: {fa_digits(x.get('nb'))}")
+        if x.get('ns'):
+            extra.append(f"تعداد نمونه: {fa_digits(x.get('ns'))}")
+        code = ' / '.join(str(p) for p in parts if p)
+        if extra:
+            code += ' (' + '، '.join(extra) + ')'
+        return code
+    return x.get('batch') or ''
+
+
 def item(r):
     try:
         d = json.loads(r['data'])
@@ -950,14 +1058,27 @@ def item(r):
     d.setdefault('log', [])
     d.setdefault('prio', r['prio'] or 'عادی')
     d['batch'] = r['batch'] or d.get('batch') or ''
+    d['batch_full'] = batch_full(d)
     d['test'] = r['test'] or d.get('test') or ''
     d['analyst'] = r['analyst'] or d.get('analyst') or ''
     d['analyst_user'] = r['analyst_user'] or d.get('analyst_user') or ''
+    d['req_no'] = (r['req_no'] if 'req_no' in r.keys() else '') or d.get('req_no') or ''
     d['customer'] = r['customer_name'] or d.get('customer') or d.get('byName') or ''
     d['has_result'] = bool(r['has_result'])
     d['created_at'] = r['created_at']
     d['updated_at'] = r['updated_at']
+    d['projectEnd'] = project_end(d['req_no']) or ''
     return d
+
+
+def project_end(req_no):
+    """تاریخ پایان پروژه: آخرین تاریخ ثبت نتیجه برای یک شماره درخواست واحد."""
+    if not req_no:
+        return ''
+    row = db().execute(
+        "select max(result_date) pe from requests where req_no=? and result_date is not null",
+        (req_no,)).fetchone()
+    return (row['pe'] if row and row['pe'] else '')
 
 
 def get_request(i):
@@ -986,8 +1107,8 @@ def build_filters(u, args):
     if q:
         lp = like_param(q)
         sub = (f"batch LIKE ? ESCAPE '\\' OR test LIKE ? ESCAPE '\\' OR customer_name LIKE ? ESCAPE '\\' "
-               f"OR analyst LIKE ? ESCAPE '\\' OR data LIKE ? ESCAPE '\\'")
-        pp = [lp, lp, lp, lp, lp]
+               f"OR analyst LIKE ? ESCAPE '\\' OR req_no LIKE ? ESCAPE '\\' OR data LIKE ? ESCAPE '\\'")
+        pp = [lp, lp, lp, lp, lp, lp]
         if q.isdigit():
             sub += ' OR id=?'
             pp.append(int(q))
@@ -1102,27 +1223,34 @@ def rq_new():
         return err('بچ نامبر الزامی است')
     if not s(data.get('test'), 200).strip():
         return err('نام آزمون الزامی است')
+    if role == 'se' and st == 'sup' and not s(data.get('req_no'), 100).strip():
+        return err('شماره درخواست واحد مهندسی فروش الزامی است')
     data = apply_test_snapshot(data)
     ts = now()
     data['date'] = ts
     data['log'] = [f'{ts} — ثبت درخواست ({LABEL[role]}: {u["name"]})']
     cur = db().execute(
         '''insert into requests(by,st,data,batch,test,customer_name,analyst,analyst_user,prio,
-           has_result,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,0,?,?)''',
+           req_no,has_result,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?,0,?,?)''',
         (by, st, json.dumps(data, ensure_ascii=False), data.get('batch'), data.get('test'),
-         data.get('customer') or data.get('byName'), '', '', data.get('prio', 'عادی'), ts, ts))
+         data.get('customer') or data.get('byName'), '', '', data.get('prio', 'عادی'),
+         s(data.get('req_no'), 100), ts, ts))
     rid = cur.lastrowid
     add_event(rid, u['u'], role, 'ثبت درخواست', f'وضعیت: {STN[st]}')
     if role == 'sup':
         amount = as_float(d.get('amount'), 0) or 0
         if amount > 0:
-            db().execute('insert into invoices(request_id,customer,amount,status,note,created_at) values(?,?,?,?,?,?)',
-                         (rid, data.get('customer'), amount, 'unpaid', 'پیش‌فاکتور خودکار', ts))
+            ic = db().execute('insert into invoices(request_id,customer,amount,status,note,created_at) values(?,?,?,?,?,?)',
+                              (rid, data.get('customer'), amount, 'unpaid', 'پیش‌فاکتور خودکار', ts))
+            archive_invoice(ic.lastrowid)
     db().commit()
     if st == 'sup':
-        notify(role_users('sup'), f'درخواست جدید #{rid} برای بررسی ثبت شد.', rid, exclude=u['u'])
+        # طبق سناریو: ثبت درخواست جدید برای سرپرست و مسئول آزمون اطلاع‌رسانی شود
+        notify(role_users('sup') + role_users('off'),
+               f'درخواست جدید #{rid} برای بررسی ثبت شد.', rid, exclude=u['u'])
     elif st == 'off':
-        notify(role_users('off'), f'درخواست مشتری خارجی #{rid} ثبت شد و آماده ارجاع است.', rid, exclude=u['u'])
+        notify(role_users('off') + role_users('sup'),
+               f'درخواست مشتری خارجی #{rid} ثبت شد و آماده ارجاع است.', rid, exclude=u['u'])
     return jsonify(id=rid, ok=True)
 
 
@@ -1161,6 +1289,37 @@ def rq_update(i):
 
     upd = {}
     action = ''
+
+    def _res_from(fields, base=None):
+        """اعتبارسنجی و ساخت نتیجه؛ در صورت ویرایش، نویسنده/تاریخ قبلی حفظ می‌شود."""
+        try:
+            res = fields.get('res')
+            if not isinstance(res, dict):
+                return None
+            fin = as_float(res.get('final'))
+            if fin is None:
+                return None
+            ps = []
+            for p in (res.get('params') or [])[:30]:
+                pv = as_float(p.get('v'))
+                if pv is None:
+                    return None
+                ps.append({'n': s(p.get('n'), 60), 'v': pv})
+            fin = calc_final(x.get('testFormula'), ps, fin)
+            out = {'final': fin, 'params': ps, 'env': s(res.get('env'), 200),
+                   'anote': s(res.get('anote'), 3000)}
+            if base:
+                out['by'] = base.get('by', '')
+                out['date'] = base.get('date') or now()
+                out['edited_at'] = now()
+                out['edited_by'] = u['name']
+            else:
+                out['date'] = now()
+                out['by'] = u['name']
+            return out
+        except Exception:
+            return None
+
     if role == 'cust' and fr in ('draft', 'sup') and to in ('draft', 'sup'):
         upd = clean(f, CF)
         upd['kind'] = upd.get('kind') if upd.get('kind') in ('محصولات', 'مواد اولیه') else x.get('kind', 'محصولات')
@@ -1172,43 +1331,64 @@ def rq_update(i):
             return err('نام آزمون الزامی است')
         tmp = {**x, **upd}
         snap = apply_test_snapshot(tmp)
-        for k in ('testStd', 'testUnit', 'testParams', 'testEnv', 'testCost', 'testIso'):
+        for k in ('testStd', 'testUnit', 'testParams', 'testEnv', 'testCost', 'testIso',
+                  'testSci', 'testAbbr', 'testUnc', 'testRange', 'testFormula'):
             upd[k] = snap.get(k)
         action = 'ویرایش درخواست' if to == fr else ('ارسال به سرپرست' if to == 'sup' else 'ذخیره پیش‌نویس')
     elif role == 'cust' and (fr, to) == ('cust', 'sup'):
         clear_result(x, 'رد نتیجه توسط مشتری')
-        upd = {'repeat': True, 'res': None}
-        action = 'رد نتیجه و درخواست تکرار'
+        # درخواست تکرار با اولویت فوری در رأس کارتابل سرپرست قرار می‌گیرد
+        upd = {'repeat': True, 'res': None, 'prio': 'فوری'}
+        action = 'رد نتیجه و درخواست تکرار (فوری)'
     elif role == 'cust' and (fr, to) == ('cust', 'done'):
         action = 'تایید نتیجه و بایگانی'
     elif role == 'sup' and fr == 'sup':
-        upd = clean(f, ['snote', 'prio'])
+        # سرپرست تا قبل از ارجاع، دسترسی کامل ویرایش دارد
+        upd = clean(f, CF + ['snote'])
         if upd.get('prio') not in (None, *PRIORITIES):
             upd.pop('prio', None)
-        action = 'ارجاع به مسئول آزمون' if to == 'off' else 'عودت به مشتری'
+        if 'batch' in upd and not upd['batch'].strip():
+            return err('بچ نامبر الزامی است')
+        if 'test' in upd and not upd['test'].strip():
+            return err('نام آزمون الزامی است')
+        tmp = {**x, **upd}
+        snap = apply_test_snapshot(tmp)
+        for k in ('testStd', 'testUnit', 'testParams', 'testEnv', 'testCost', 'testIso',
+                  'testSci', 'testAbbr', 'testUnc', 'testRange', 'testFormula'):
+            upd[k] = snap.get(k)
+        action = ('ارجاع به مسئول آزمون' if to == 'off'
+                  else 'ذخیره ویرایش درخواست' if to == 'sup' else 'عودت به مشتری')
     elif role == 'off' and fr == 'off':
         delivery = s(f.get('delivery'), 50) or 'تایید'
-        if to == 'an':
-            if delivery != 'تایید':
-                to = 'draft'
-                action = 'عدم تایید تحویل نمونه؛ عودت به مشتری'
-                upd = {'delivery': delivery}
-            else:
-                a = s(f.get('analyst'), 120)
-                au = analyst_username(a)
-                if not au:
-                    return err('کارشناس نامعتبر است')
-                clear_result(x, 'ارجاع مجدد به کارشناس')
-                upd = {'analyst': a, 'analyst_user': au, 'onote': s(f.get('onote'), 3000),
-                       'res': None, 'refDate': now(), 'delivery': 'تایید'}
-                action = f'ارجاع به کارشناس {a}'
+        if to == 'an' and delivery == 'تایید':
+            a = s(f.get('analyst'), 120)
+            au = analyst_username(a)
+            if not au:
+                return err('کارشناس نامعتبر است')
+            clear_result(x, 'ارجاع مجدد به کارشناس')
+            upd = {'analyst': a, 'analyst_user': au, 'onote': s(f.get('onote'), 3000),
+                   'res': None, 'refDate': now(), 'delivery': 'تایید'}
+            action = f'ارجاع به کارشناس {a}'
         else:
+            # رد/عدم تحویل نمونه: تعیین تکلیف در مرحله قبل (سرپرست)
+            to = 'sup'
             upd = {'delivery': delivery}
-            action = 'عودت به مشتری'
+            action = 'عدم تایید تحویل نمونه؛ عودت به سرپرست'
     elif role == 'sup' and fr == 'supR':
-        action = 'تایید نتیجه و ارسال به مشتری' if to == 'cust' else 'عودت نتیجه به مسئول آزمون'
+        if f.get('res'):
+            nr = _res_from(f, x.get('res'))
+            if nr is None:
+                return err('نتیجه نامعتبر است')
+            upd['res'] = nr
+        action = ('تایید نتیجه و ارسال به مشتری' if to == 'cust'
+                  else 'عودت نتیجه به مسئول آزمون')
     elif role == 'off' and fr == 'offR':
         if to == 'supR':
+            if f.get('res'):
+                nr = _res_from(f, x.get('res'))
+                if nr is None:
+                    return err('نتیجه نامعتبر است')
+                upd['res'] = nr
             action = 'تایید نتیجه و ارسال به سرپرست'
         else:
             a = s(f.get('analyst'), 120) or x.get('analyst')
@@ -1219,19 +1399,10 @@ def rq_update(i):
             upd = {'analyst': a, 'analyst_user': au, 'res': None}
             action = f'رد نتیجه و ارجاع مجدد به {a}'
     elif role == 'an' and fr == 'an':
-        try:
-            res = f['res']
-            fin = float(res['final'])
-            assert math.isfinite(fin)
-            ps = []
-            for p in (res.get('params') or [])[:30]:
-                pv = float(p['v'])
-                assert math.isfinite(pv)
-                ps.append({'n': s(p['n'], 60), 'v': pv})
-        except Exception:
+        nr = _res_from(f)
+        if nr is None:
             return err('نتیجه نامعتبر است')
-        upd = {'res': {'final': fin, 'params': ps, 'env': s(res.get('env'), 200),
-                       'date': now(), 'by': u['name']},
+        upd = {'res': nr,
                'analyst': x.get('analyst') or u['name'],
                'analyst_user': x.get('analyst_user') or u['u']}
         action = 'ثبت نتیجه آزمون'
@@ -1255,10 +1426,11 @@ def rq_update(i):
     au = x.get('analyst_user') or ''
     res = x.get('res') or {}
     db().execute('''update requests set st=?,data=?,batch=?,test=?,customer_name=?,analyst=?,
-                    analyst_user=?,prio=?,has_result=?,result_final=?,result_date=?,updated_at=? where id=?''',
+                    analyst_user=?,prio=?,req_no=?,has_result=?,result_final=?,result_date=?,updated_at=? where id=?''',
                  (to, json.dumps(x, ensure_ascii=False), s(x.get('batch'), 200), s(x.get('test'), 200),
                   s(customer, 200), s(analyst, 200), s(au, 64),
                   x.get('prio') if x.get('prio') in PRIORITIES else 'عادی',
+                  s(x.get('req_no'), 100),
                   1 if res else 0, res.get('final'), res.get('date'), ts, i))
     add_event(i, u['u'], u['role'], action, note or ('وضعیت جدید: ' + STN[to]))
     db().commit()
@@ -1266,7 +1438,10 @@ def rq_update(i):
     # اعلان‌ها
     ex = u['u']
     if to == 'sup':
-        notify(role_users('sup'), f'درخواست #{i} در انتظار بررسی سرپرست است.', i, exclude=ex)
+        if fr == 'off':
+            notify(role_users('sup'), f'درخواست #{i}: تحویل نمونه تایید نشد و برای تعیین تکلیف عودت شد.', i, exclude=ex)
+        else:
+            notify(role_users('sup'), f'درخواست #{i} در انتظار بررسی سرپرست است.', i, exclude=ex)
     elif to == 'off':
         notify(role_users('off'), f'درخواست #{i} برای ارجاع به کارشناس در کارتابل شماست.', i, exclude=ex)
     elif to == 'an':
@@ -1275,6 +1450,9 @@ def rq_update(i):
             notify([target], f'درخواست #{i} به شما ارجاع شد.', i, exclude=ex)
     elif to == 'offR':
         notify(role_users('off'), f'نتیجه درخواست #{i} آماده بررسی است.', i, exclude=ex)
+        # آلارم مشتری مربوطه پس از ثبت داده/نتیجه جدید
+        if r['by'] and r['by'] != 'ext':
+            notify([r['by']], f'نتیجه اولیه درخواست #{i} ثبت شد و در حال بررسی است.', i, exclude=ex)
     elif to == 'supR':
         notify(role_users('sup'), f'نتیجه درخواست #{i} برای تایید نهایی آماده است.', i, exclude=ex)
     elif to == 'cust':
@@ -1392,9 +1570,31 @@ def export_xlsx():
 # ---------------------------------------------------------------------------
 # پیوست‌ها
 # ---------------------------------------------------------------------------
+def safe_part(v, fallback='-'):
+    """نام ایمن برای استفاده در مسیر پوشه/فایل."""
+    t = s(v, 120).strip()
+    t = re.sub(r'[\\/:*?"<>|\x00-\x1f]', '-', t)
+    t = re.sub(r'\s+', ' ', t).strip('. ')
+    return t[:60] or fallback
+
+
+def upload_rel_path(x, orig):
+    """مسیر بایگانی: uploads/<مشتری>/<سال-ماه شمسی>/<آزمون>/<بچ یا تاریخ>_<نام فایل>"""
+    n = _lab_now()
+    jy, jm, _ = g2j(n.year, n.month, n.day)
+    customer = safe_part(x.get('customer') or x.get('byName') or 'unknown', 'unknown')
+    test = safe_part(x.get('test') or 'general', 'general')
+    tag = safe_part(x.get('batch') or jnow(), 'file')
+    name = safe_part(orig, 'file')
+    parts = [customer, f'{jy:04d}-{jm:02d}', test, f'{tag}_{name}']
+    return '/'.join(parts)
+
+
 def file_path(stored):
-    p = os.path.abspath(os.path.join(UPLOAD_DIR, os.path.basename(stored)))
-    if not p.startswith(os.path.abspath(UPLOAD_DIR)):
+    rel = str(stored or '').replace('\\', '/').lstrip('/')
+    root = os.path.abspath(UPLOAD_DIR)
+    p = os.path.abspath(os.path.join(root, rel))
+    if p != root and not p.startswith(root + os.sep):
         return None
     return p
 
@@ -1414,8 +1614,15 @@ def file_upload(i):
     ext = os.path.splitext(orig)[1].lower()
     if ext not in ALLOWED_EXT:
         return err('این نوع فایل مجاز نیست (PDF، تصویر، اکسل، ورد، CSV، TXT، ZIP)')
-    stored = uuid.uuid4().hex + ext
+    x = item(r)
+    rel = upload_rel_path(x, orig)
+    stored = rel
     path = file_path(stored)
+    if path and os.path.exists(path):
+        base, fext = os.path.splitext(rel)
+        stored = f'{base}_{uuid.uuid4().hex[:6]}{fext}'
+        path = file_path(stored)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     f.save(path)
     size = os.path.getsize(path)
     if size > FILE_MAX:
@@ -1566,11 +1773,14 @@ def invoice_add():
     if amount is None or amount < 0:
         return err('مبلغ نامعتبر است')
     x = item(r)
+    if r['by'] != 'ext':
+        return err('طبق سناریو، پیش‌فاکتور فقط برای مشتریان خارج از سامانه صادر می‌شود')
     note = s(d.get('note'), 500)
     ts = now()
     cur = db().execute('insert into invoices(request_id,customer,amount,status,note,created_at) values(?,?,?,?,?,?)',
                        (r['id'], x.get('customer') or '', amount, 'unpaid', note, ts))
     add_event(r['id'], g.u['u'], g.u['role'], 'صدور پیش‌فاکتور', f'{amount:,.0f} ریال')
+    archive_invoice(cur.lastrowid)
     db().commit()
     return jsonify(ok=True, id=cur.lastrowid)
 
@@ -1595,6 +1805,7 @@ def invoice_update(iid):
     if inv['request_id']:
         add_event(inv['request_id'], g.u['u'], g.u['role'],
                   'به‌روزرسانی صورتحساب', f'وضعیت: {status} — مبلغ: {amount:,.0f}')
+    archive_invoice(iid)
     db().commit()
     return jsonify(ok=True)
 
@@ -1634,6 +1845,9 @@ th{{background:#e8f3f2;font-size:12px;color:#0b6e6e}}td{{font-size:13px}}
 .meta{{display:grid;grid-template-columns:1fr 1fr;gap:6px 24px;margin:14px 0}}
 .meta div{{display:flex;gap:8px;font-size:13px}}.meta b{{color:#5d7279;font-weight:600;min-width:110px}}
 .badge{{display:inline-block;border:1px solid #0b6e6e;color:#0b6e6e;border-radius:20px;padding:1px 10px;font-size:12px}}
+.naci{{display:flex;flex-direction:column;align-items:center;justify-content:center;width:72px;height:72px;border:2px solid #0b6e6e;border-radius:50%;color:#0b6e6e;line-height:1.1;margin-inline-start:14px}}
+.naci b{{font-size:16px;letter-spacing:1px}}.naci span{{font-size:8px;text-align:center}}
+.iso{{border-color:#a15c00;color:#a15c00}}
 .sign{{display:grid;grid-template-columns:1fr 1fr 1fr;gap:20px;margin-top:42px;text-align:center;font-size:12px;color:#5d7279}}
 .sign div{{border-top:1px dashed #9fb5b2;padding-top:8px}}
 .note{{background:#f6f9f8;border-right:3px solid #0b6e6e;padding:10px 14px;font-size:13px;margin:14px 0}}
@@ -1660,33 +1874,57 @@ def request_print(i):
     x = item(r)
     res = x.get('res') or {}
     params = res.get('params') or []
-    rows = ''.join(
-        f'<tr><td>{h(p.get("n"))}</td><td>{h(p.get("v"))}</td><td>{h(x.get("testUnit"))}</td></tr>'
-        for p in params) or f'<tr><td>{h(x.get("test"))}</td><td>{h(res.get("final"))}</td><td>{h(x.get("testUnit"))}</td></tr>'
+    unit = x.get('testUnit') or ''
+    unc = res.get('unc') or x.get('testUnc') or ''
+    acc = x.get('testRange') or ''
+    if params:
+        rows = ''.join(
+            f'<tr><td>{fa_digits(i + 1)}</td><td>{h(p.get("n"))}</td><td>{num_fa(p.get("v"))}</td>'
+            f'<td>{h(unit)}</td><td>{h(unc)}</td><td>{h(acc)}</td></tr>'
+            for i, p in enumerate(params))
+    else:
+        rows = (f'<tr><td>۱</td><td>نتیجه نهایی</td><td>{num_fa(res.get("final"))}</td>'
+                f'<td>{h(unit)}</td><td>{h(unc)}</td><td>{h(acc)}</td></tr>')
     events = db().execute("select * from events where request_id=? order by id", (i,)).fetchall()
     timeline = ''.join(
         f'<tr><td>{h(jdate(e["at"]))}</td><td>{h(LABEL.get(e["role"], e["role"]))} — {h(e["actor"])}</td>'
         f'<td>{h(e["action"])}{(" — " + h(e["detail"])) if e["detail"] else ""}</td></tr>'
         for e in events)
+    iso_badge = ('<div class="badge iso" style="margin-top:6px">ISO/IEC 17025</div>'
+                 if x.get('testIso') else '')
     body = f'''
-<div class="head"><div><div class="brand">آزمایشگاه کیمیاآران</div>
+<div class="head"><div style="display:flex;align-items:center;gap:14px">
+<div><div class="brand">آزمایشگاه کیمیاآران</div>
 <div class="sub">گزارش رسمی نتیجه آزمون — سامانه LIMS</div></div>
+<div class="naci" title="NACI"><b>NACI</b><span>مرکز ملی تایید صلاحیت<br>آزمایشگاه‌های ایران</span></div>
+</div>
 <div style="text-align:left"><div class="badge">{h(STN.get(r["st"], r["st"]))}</div>
-<div class="sub" style="margin-top:6px">شماره درخواست: <b>{r["id"]}</b></div></div></div>
+{iso_badge}
+<div class="sub" style="margin-top:6px">شماره گزارش: <b>{fa_digits(r["id"])}</b></div></div></div>
 <div class="meta">
 <div><b>مشتری / واحد</b>{h(x.get("customer") or x.get("byName"))}</div>
-<div><b>بچ نامبر</b>{h(x.get("batch"))}</div>
-<div><b>آزمون</b>{h(x.get("test"))}</div>
+<div><b>شماره درخواست مشتری</b>{h(x.get("req_no") or "—")}</div>
+<div><b>بچ نامبر</b>{h(x.get("batch_full") or x.get("batch"))}</div>
+<div><b>آزمون</b>{h(x.get("test"))}{(" (" + h(x.get("testAbbr")) + ")") if x.get("testAbbr") else ""}</div>
+<div><b>نام علمی آزمون</b>{h(x.get("testSci") or "—")}</div>
 <div><b>استاندارد</b>{h(x.get("testStd"))}</div>
-<div><b>تعداد نمونه</b>{h(x.get("ns"))}</div>
+<div><b>تعداد نمونه</b>{h(x.get("ns") or "—")}</div>
 <div><b>تاریخ ثبت</b>{h(jdate(r["created_at"]))}</div>
 <div><b>کارشناس</b>{h(x.get("analyst"))}</div>
+<div><b>تاریخ نتیجه</b>{h(jdate(res.get("date")))}</div>
 <div><b>شرایط محیطی</b>{h(res.get("env") or x.get("testEnv"))}</div>
+<div><b>تحویل نمونه</b>{h(x.get("delivery") or "—")}</div>
+<div><b>فرمت گزارش</b>{h(x.get("fmt") or "رسمی")}</div>
+<div><b>عدم قطعیت اندازه‌گیری</b>{h(unc or "—")}</div>
+<div><b>محدوده پذیرش</b>{h(acc or "—")}</div>
+<div><b>تاریخ تحویل نمونه</b>{h(jdate(x.get("due")) if x.get("due") else "—")}</div>
 </div>
-<table><tr><th>پارامتر</th><th>مقدار</th><th>واحد</th></tr>{rows}
-<tr><th>نتیجه نهایی</th><th colspan="2">{h(res.get("final"))} {h(x.get("testUnit"))}</th></tr></table>
-{f'<div class="note"><b>توضیحات:</b> {h(x.get("note"))}</div>' if x.get("note") else ""}
-{f'<div class="note"><b>توضیح کارشناس:</b> {h(x.get("onote"))}</div>' if x.get("onote") else ""}
+<table><tr><th>#</th><th>پارامتر اندازه‌گیری</th><th>نتیجه</th><th>واحد</th><th>عدم قطعیت</th><th>محدوده پذیرش</th></tr>{rows}
+<tr><th colspan="2">نتیجه نهایی</th><th colspan="4">{num_fa(res.get("final"))} {h(unit)}</th></tr></table>
+{f'<div class="note"><b>توضیحات مشتری:</b> {h(x.get("note"))}</div>' if x.get("note") else ""}
+{f'<div class="note"><b>شرایط انجام آزمون:</b> {h(x.get("cond"))}</div>' if x.get("cond") else ""}
+{f'<div class="note"><b>توضیحات مسئول آزمون:</b> {h(x.get("onote"))}</div>' if x.get("onote") else ""}
+{f'<div class="note"><b>توضیحات کارشناس:</b> {h(res.get("anote"))}</div>' if res.get("anote") else ""}
 <table><tr><th>زمان</th><th>نقش / کاربر</th><th>اقدام</th></tr>{timeline}</table>
 <div class="sign"><div>کارشناس آزمون<br>{h(x.get("analyst"))}</div>
 <div>مسئول آزمون<br>{h("")}</div><div>سرپرست آزمایشگاه<br>{h("")}</div></div>
@@ -1711,21 +1949,48 @@ def invoice_print(iid):
     else:
         return Response('دسترسی ندارید', 403, mimetype='text/plain')
     x = item(r) if r else {}
+    return Response(invoice_document(dict(inv), x), mimetype='text/html')
+
+
+def invoice_document(inv, x):
     status = {'unpaid': 'پرداخت نشده', 'paid': 'پرداخت شده', 'canceled': 'لغو شده'}.get(inv['status'], inv['status'])
     body = f'''
 <div class="head"><div><div class="brand">آزمایشگاه کیمیاآران</div>
-<div class="sub">پیش‌فاکتور / صورتحساب خدمات آزمون</div></div>
+<div class="sub">پیش‌فاکتور / صورتحساب خدمات آزمون (مشتری خارج از سامانه)</div></div>
 <div style="text-align:left"><div class="sub">شماره سند</div><div style="font-size:20px;font-weight:800">{inv["id"]}</div></div></div>
 <div class="meta"><div><b>مشتری</b>{h(inv["customer"])}</div><div><b>تاریخ صدور</b>{h(jdate(inv["created_at"]))}</div>
 <div><b>درخواست</b>{h("#" + str(inv["request_id"] or "-"))}</div><div><b>وضعیت</b>{h(status)}</div>
 <div><b>بچ نامبر</b>{h(x.get("batch"))}</div><div><b>آزمون</b>{h(x.get("test"))}</div></div>
 <table><tr><th>شرح</th><th>مبلغ (ریال)</th></tr>
-<tr><td>خدمات آزمون {h(x.get("test"))} — بچ {h(x.get("batch"))}</td><td>{int(inv["amount"]):,}</td></tr>
-<tr><th>جمع کل</th><th>{int(inv["amount"]):,} ریال</th></tr></table>
+<tr><td>خدمات آزمون {h(x.get("test"))} — بچ {h(x.get("batch"))}</td><td>{num_fa(inv["amount"], 0)}</td></tr>
+<tr><th>جمع کل</th><th>{num_fa(inv["amount"], 0)} ریال</th></tr></table>
 {f'<div class="note">{h(inv["note"])}</div>' if inv["note"] else ""}
 <div class="sign"><div>مهر و امضای آزمایشگاه</div><div>مشتری</div><div>واحد مالی</div></div>
 <div class="foot"><span>سامانه آزمایشگاه کیمیاآران</span><span>{h(jdate(now()))}</span></div>'''
-    return Response(print_shell(f'صورتحساب #{iid}', body), mimetype='text/html')
+    return print_shell(f'صورتحساب #{inv["id"]}', body)
+
+
+def archive_invoice(iid):
+    """ذخیره نسخه HTML بایگانی پیش‌فاکتور در uploads/_invoices/<سال-ماه>/."""
+    inv = db().execute('select * from invoices where id=?', (iid,)).fetchone()
+    if not inv:
+        return ''
+    r = get_request(inv['request_id']) if inv['request_id'] else None
+    x = item(r) if r else {}
+    doc = invoice_document(dict(inv), x)
+    n = _lab_now()
+    jy, jm, _ = g2j(n.year, n.month, n.day)
+    rel = f'_invoices/{jy:04d}-{jm:02d}/invoice-{iid}.html'
+    path = file_path(rel)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(doc)
+        db().execute('update invoices set archived=? where id=?', (rel, iid))
+        return rel
+    except Exception as e:
+        print('invoice archive error:', e)
+        return ''
 
 
 # ---------------------------------------------------------------------------

@@ -32,7 +32,8 @@ const toastBox = document.getElementById('toast');
 
 const S = {
   me: null, csrf: '', cat: [], users: [], analysts: [], notifs: [], unread: 0,
-  stats: null, active: '', navTok: 0, jump: '', poll: null
+  stats: null, active: '', navTok: 0, jump: '', poll: null,
+  opts: { salons: [], grades: [], materials: [] }, suggest: {}, rawMap: {}
 };
 
 /* --------------------------------------------------------------------------
@@ -357,6 +358,13 @@ document.addEventListener('blur', e => {
   const j = jdParse(el.value);
   if (j) el.value = jdText(j[0], j[1], j[2]);
 }, true);
+/* کلیک روی نتیجه/داده خام در هر صفحه */
+document.addEventListener('click', e => {
+  const b = e.target.closest ? e.target.closest('.rawbtn[data-raw]') : null;
+  if (!b) return;
+  e.preventDefault();
+  openRawData(S.rawMap[b.dataset.raw]);
+});
 function fileSize(b) {
   b = Number(b) || 0;
   if (b < 1024) return faNum(b) + ' بایت';
@@ -375,6 +383,90 @@ function prioPill(p) {
   return p === 'فوری'
     ? '<span class="pill red">' + ic('alert') + ' فوری</span>'
     : '<span class="pill gray plain">عادی</span>';
+}
+/* برای درخواست‌های مهندسی فروش، اولویت از «تاریخ تحویل نمونه» خوانده می‌شود */
+function prioCell(r) {
+  if (r && r.by === 'se' && r.due) {
+    return '<span class="pill blue plain" title="اولویت از تاریخ تحویل نمونه">' + ic('calendar') + ' ' + fmtDateOnly(r.due) + '</span>';
+  }
+  return prioPill(r && r.prio);
+}
+function uniqList() {
+  const out = [];
+  Array.prototype.forEach.call(arguments, arr => {
+    (arr || []).forEach(v => { v = String(v || '').trim(); if (v && out.indexOf(v) < 0) out.push(v); });
+  });
+  return out;
+}
+function suggestValues(key, defaults) {
+  return uniqList(defaults || [], (S.suggest && S.suggest[key]) || []);
+}
+function datalistHTML(id, values) {
+  if (!values || !values.length) return '';
+  return '<datalist id="' + id + '">' +
+    values.map(v => '<option value="' + esc(v) + '"></option>').join('') + '</datalist>';
+}
+function testParamsOf(r) {
+  const cat = S.cat.find(c => c.n === r.test) || {};
+  return (Array.isArray(r.testParams) && r.testParams.length) ? r.testParams : (cat.params || []);
+}
+function testUnitOf(r) {
+  const cat = S.cat.find(c => c.n === r.test) || {};
+  return r.testUnit || cat.unit || '';
+}
+function calcFinalJS(formula, params) {
+  const list = (params || []).map(p => Number(p.v));
+  if (!list.length) return null;
+  const vals = {};
+  (params || []).forEach(p => { vals[p.n] = Number(p.v); });
+  const f = String(formula || '').trim(), low = f.toLowerCase();
+  const sum = list.reduce((a, b) => a + b, 0);
+  const rnd = v => Math.round(v * 1000) / 1000;
+  if (!f || low === 'mean' || low === 'avg' || low === 'average') return rnd(sum / list.length);
+  if (low === 'sum') return rnd(sum);
+  if (low === 'max') return Math.max.apply(null, list);
+  if (low === 'min') return Math.min.apply(null, list);
+  let expr = f;
+  Object.keys(vals).sort((a, b) => b.length - a.length).forEach(n => {
+    expr = expr.split(n).join('(' + Number(vals[n]) + ')');
+  });
+  if (!/^[0-9eE+\-*/().,\s]+$/.test(expr)) return null;
+  try {
+    const v = Function('"use strict";return (' + expr + ')')();
+    return Number.isFinite(v) ? rnd(v) : null;
+  } catch (e) { return null; }
+}
+function openRawData(r) {
+  if (!r) return;
+  const res = r.res || {};
+  const params = Array.isArray(res.params) ? res.params : [];
+  const unit = testUnitOf(r);
+  const unc = r.testUnc || '';
+  const acc = r.testRange || '';
+  const rows = params.length
+    ? params.map((p, i) => '<tr><td>' + faNum(i + 1) + '</td><td>' + esc(p.n) + '</td><td>' + faNum(p.v) + '</td><td>' + esc(unit) + '</td><td>' + esc(unc) + '</td></tr>').join('')
+    : '<tr><td>۱</td><td>نتیجه نهایی</td><td>' + faNum(res.final) + '</td><td>' + esc(unit) + '</td><td>' + esc(unc) + '</td></tr>';
+  const cat = S.cat.find(c => c.n === r.test) || {};
+  const body =
+    '<div class="note mb12"><b>' + esc(r.test || '') + '</b>' + (r.testStd ? ' · استاندارد ' + esc(r.testStd) : '') +
+    (r.testIso ? ' · <b>ISO/IEC 17025</b>' : '') + '</div>' +
+    '<div class="meta-grid mb12">' +
+    metaItem('مشتری', esc(r.customer || r.byName || '—')) +
+    metaItem('بچ نامبر', esc(r.batch || '—')) +
+    metaItem('کارشناس', esc(r.analyst || res.by || '—')) +
+    metaItem('تاریخ ثبت نتیجه', fmtDate(res.date)) +
+    metaItem('شرایط محیطی', esc(res.env || r.testEnv || '—')) +
+    metaItem('عدم قطعیت', esc(unc || '—')) +
+    metaItem('محدوده پذیرش', esc(acc || '—')) +
+    metaItem('فرمول محاسبه', esc(cat.formula || r.testFormula || 'میانگین')) +
+    '</div>' +
+    '<div class="tw"><table class="tbl"><thead><tr><th>#</th><th>پارامتر اندازه‌گیری</th><th>مقدار</th><th>واحد</th><th>عدم قطعیت</th></tr></thead><tbody>' +
+    rows + '</tbody></table></div>' +
+    '<div class="result-final mt12">' + faNum(res.final) + ' <small>' + esc(unit) + '</small></div>' +
+    (res.anote ? '<div class="note mt12"><b>توضیحات کارشناس:</b><br>' + esc(res.anote) + '</div>' : '') +
+    (r.onote ? '<div class="note mt8"><b>توضیحات مسئول آزمون:</b><br>' + esc(r.onote) + '</div>' : '') +
+    '<div class="btn-row mt12"><a class="btn ghost" href="/request/' + r.id + '/print" target="_blank" rel="noopener">' + ic('printer') + ' گزارش چاپی</a></div>';
+  openDialog('داده خام آزمون #' + faNum(r.id), body);
 }
 function needsMe(r) {
   const role = S.me && S.me.role;
@@ -634,12 +726,23 @@ async function enterApp() {
    داده‌های مشترک
    -------------------------------------------------------------------------- */
 async function loadCommon() {
-  const jobs = [api('/api/catalog'), api('/api/notifications'), api('/api/stats')];
-  const idx = { cat: 0, notif: 1, stats: 2 };
+  const jobs = [api('/api/catalog'), api('/api/notifications'), api('/api/stats'), api('/api/suggestions')];
+  const idx = { cat: 0, notif: 1, stats: 2, sug: 3 };
   if (S.me.role === 'sup') { idx.users = jobs.length; jobs.push(api('/api/users')); }
   if (S.me.role === 'sup' || S.me.role === 'off') { idx.analysts = jobs.length; jobs.push(api('/api/analysts')); }
   const r = await Promise.all(jobs);
-  if (r[idx.cat] && Array.isArray(r[idx.cat].items)) S.cat = r[idx.cat].items;
+  if (r[idx.cat] && Array.isArray(r[idx.cat].items)) {
+    S.cat = r[idx.cat].items;
+    S.opts.salons = r[idx.cat].salons || [];
+    S.opts.grades = r[idx.cat].grades || [];
+    S.opts.materials = r[idx.cat].materials || [];
+  }
+  if (r[idx.sug] && r[idx.sug].items) {
+    S.suggest = r[idx.sug].items;
+    S.opts.salons = uniqList(S.opts.salons, r[idx.sug].salons || []);
+    S.opts.grades = uniqList(S.opts.grades, r[idx.sug].grades || []);
+    S.opts.materials = uniqList(S.opts.materials, r[idx.sug].materials || []);
+  }
   if (r[idx.notif]) { S.notifs = r[idx.notif].items || []; S.unread = r[idx.notif].unread || 0; }
   if (r[idx.stats] && !r[idx.stats].error) S.stats = r[idx.stats];
   if (idx.users !== undefined && r[idx.users] && Array.isArray(r[idx.users].items)) S.users = r[idx.users].items;
@@ -978,20 +1081,52 @@ async function viewList(token, mode, q) {
   const exportParams = Object.assign({}, apiParams); delete exportParams.page;
   const exportQs = qs(exportParams);
 
-  const emptyRow = '<tr><td colspan="' + (mode === 'results' ? 10 : 9) + '"><div class="empty"><div class="big">' + ic('search') + '</div><p>موردی با این مشخصات پیدا نشد.</p></div></td></tr>';
+  const staff = isStaff();
+  S.rawMap = {};
+  const emptyRow = '<tr><td colspan="' + (mode === 'results' ? 11 : (staff ? 10 : 9)) + '"><div class="empty"><div class="big">' + ic('search') + '</div><p>موردی با این مشخصات پیدا نشد.</p></div></td></tr>';
+  const costCell = r => staff ? '<td class="nowrap mini">' + (r.testCost ? money(r.testCost) : '<span class="muted">—</span>') + '</td>' : '';
+  const rawBtn = (r, txt) => '<button type="button" class="linkish rawbtn" data-raw="' + r.id + '" title="مشاهده داده خام">' + txt + '</button>';
+
+  function resultRows(r) {
+    S.rawMap[r.id] = r;
+    const res = r.res || {};
+    const params = Array.isArray(res.params) ? res.params : [];
+    const unit = testUnitOf(r);
+    const unc = r.testUnc || '';
+    const pe = r.projectEnd ? fmtDateOnly(r.projectEnd) : '—';
+    const rdate = fmtDate(r.result_date || r.updated_at);
+    const cls = ' class="' + (r.prio === 'فوری' && r.st !== 'done' ? 'row-urgent' : '') + (r.repeat ? ' row-repeat' : '') + '"';
+    const head = '<td rowspan="' + (params.length || 1) + '"><a class="id" href="#/requests/' + r.id + '">#' + faNum(r.id) + '</a>' +
+      (r.repeat ? '<div><span class="pill red plain tiny">تکرار</span></div>' : '') + '</td>' +
+      '<td class="who" rowspan="' + (params.length || 1) + '"><b>' + esc(r.customer || r.byName || '—') + '</b><span>' + esc(ROLE_SHORT[r.by] || r.by || '') + '</span></td>' +
+      '<td rowspan="' + (params.length || 1) + '" class="wrap">' + esc(r.batch_full || r.batch || '—') + '</td>' +
+      '<td class="wrap" rowspan="' + (params.length || 1) + '">' + esc(r.test || '—') + '</td>';
+    const tail = '<td rowspan="' + (params.length || 1) + '">' + pe + '</td>' +
+      '<td rowspan="' + (params.length || 1) + '" class="nowrap mini">' + rdate + '</td>' +
+      '<td rowspan="' + (params.length || 1) + '" class="actions"><a class="btn sm ghost" href="#/requests/' + r.id + '">' + ic('eye') + ' مشاهده</a></td>';
+    if (!params.length) {
+      return '<tr' + cls + '>' + head +
+        '<td>نتیجه نهایی</td><td>' + rawBtn(r, '<span class="num">' + faNum(res.final) + '</span>') + '</td>' +
+        '<td>' + esc(unit) + '</td><td class="mini">' + esc(unc || '—') + '</td>' + tail + '</tr>';
+    }
+    return params.map((p, i) => '<tr' + cls + '>' + (i === 0 ? head : '') +
+      '<td>' + esc(p.n) + '</td><td>' + rawBtn(r, '<span class="num">' + faNum(p.v) + '</span>') + '</td>' +
+      '<td>' + esc(unit) + '</td><td class="mini">' + esc(unc || '—') + '</td>' +
+      (i === 0 ? tail : '') + '</tr>').join('');
+  }
+
   const rows = items.map(r => {
-    const resText = r.res && r.res.final !== undefined && r.res.final !== null
-      ? '<span class="num">' + faNum(r.res.final) + '</span> <span class="tiny muted">' + esc(r.testUnit || '') + '</span>' : '<span class="muted">—</span>';
-    return '<tr class="' + (r.prio === 'فوری' && r.st !== 'done' ? 'row-urgent' : '') + '">' +
+    if (mode === 'results') return resultRows(r);
+    return '<tr class="' + (r.prio === 'فوری' && r.st !== 'done' ? 'row-urgent' : '') + (r.repeat ? ' row-repeat' : '') + '">' +
       '<td><a class="id" href="#/requests/' + r.id + '">#' + faNum(r.id) + '</a>' + (r.repeat ? '<div><span class="pill red plain tiny">تکرار</span></div>' : '') + '</td>' +
       '<td class="who"><b>' + esc(r.customer || r.byName || '—') + '</b><span>' + esc(ROLE_SHORT[r.by] || r.by || '') + '</span></td>' +
-      '<td>' + esc(r.batch || '—') + '</td>' +
+      '<td class="wrap">' + esc(r.batch_full || r.batch || '—') + '</td>' +
       '<td class="wrap">' + esc(r.test || '—') + '</td>' +
       '<td>' + statusPill(r.st) + (needsMe(r) ? ' <span class="pill teal plain tiny">اقدام شما</span>' : '') + '</td>' +
-      '<td>' + prioPill(r.prio) + '</td>' +
+      '<td>' + prioCell(r) + '</td>' +
       '<td>' + (esc(r.analyst) || '<span class="muted">—</span>') + '</td>' +
-      (mode === 'results' ? '<td>' + resText + '</td><td class="nowrap mini">' + fmtDate(r.result_date || r.updated_at) + '</td>' :
-        '<td class="nowrap mini">' + fmtDate(r.updated_at) + '</td>') +
+      costCell(r) +
+      '<td class="nowrap mini">' + fmtDate(r.updated_at) + '</td>' +
       '<td class="actions"><a class="btn sm ghost" href="#/requests/' + r.id + '">' + ic('eye') + ' مشاهده</a></td></tr>';
   }).join('') || emptyRow;
 
@@ -1029,8 +1164,12 @@ async function viewList(token, mode, q) {
     '<div class="card"><div class="card-head"><h2>' + (mode === 'search' ? 'نتایج جستجو' : mode === 'results' ? 'نتایج ثبت‌شده' : 'فهرست درخواست‌ها') + '</h2>' +
     '<span class="cnt">' + faNum(total) + '</span><span class="spacer"></span>' +
     '<span class="sub">مرتب‌سازی: فوری‌ها ابتدا، سپس آخرین تغییر</span></div>' +
-    '<div class="tw"><table class="tbl"><thead><tr><th>شماره</th><th>مشتری</th><th>بچ</th><th>آزمون</th><th>وضعیت</th><th>اولویت</th><th>کارشناس</th>' +
-    (mode === 'results' ? '<th>نتیجه</th><th>تاریخ نتیجه</th>' : '<th>آخرین تغییر</th>') + '<th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    '<div class="tw"><table class="tbl"><thead><tr>' +
+    (mode === 'results'
+      ? '<th>شماره</th><th>مشتری</th><th>بچ</th><th>آزمون</th><th>پارامتر</th><th>نتیجه</th><th>واحد</th><th>عدم قطعیت</th><th>تاریخ پایان پروژه</th><th>تاریخ نتیجه</th><th></th>'
+      : '<th>شماره</th><th>مشتری</th><th>بچ</th><th>آزمون</th><th>وضعیت</th><th>اولویت</th><th>کارشناس</th>' +
+        (staff ? '<th>هزینه آزمون</th>' : '') + '<th>آخرین تغییر</th><th></th>') +
+    '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
     pager + '</div>';
 
   $('#filterForm').onsubmit = e => {
@@ -1073,23 +1212,32 @@ function dateField(id, label, isoValue, extra) {
     ' value="' + esc(isoToJText(isoValue)) + '" placeholder="۱۴۰۵/۰۹/۱۷" ' + (extra || '') + '>' +
     '<button type="button" class="jdate-btn" tabindex="-1" aria-label="انتخاب تاریخ از تقویم">' + ic('calendar') + '</button></div></div>';
 }
-function selectField(id, label, items, value) {
+function selectField(id, label, items, value, empty) {
   return '<div class="field"><label for="' + id + '">' + esc(label) + '</label><select id="' + id + '">' +
-    optionList(items, value) + '</select></div>';
+    optionList(items, value, empty) + '</select></div>';
 }
 function testInfoHTML(name) {
   const c = S.cat.find(x => x.n === name);
   if (!c) return 'برای دیدن استاندارد و واحد آزمون، یک آزمون انتخاب کنید.';
-  return '<b>' + esc(c.n) + '</b> — استاندارد: ' + esc(c.std || '—') + ' · واحد: ' + esc(c.unit || '—') +
+  return '<b>' + esc(c.n) + '</b>' + (c.abbr ? ' (' + esc(c.abbr) + ')' : '') +
+    ' — استاندارد: ' + esc(c.std || '—') + ' · واحد: ' + esc(c.unit || '—') +
+    (c.sci ? ' · نام علمی: ' + esc(c.sci) : '') +
     ' · شرایط: ' + esc(c.env || '—') + ' · پارامترها: ' + esc((c.params || []).join('، ') || 'تک‌عددی') +
+    (c.unc ? ' · عدم قطعیت: ' + esc(c.unc) : '') +
+    (c.range ? ' · محدوده پذیرش: ' + esc(c.range) : '') +
     ' · هزینه: ' + money(c.cost || 0) + (c.iso ? ' · <b>ISO 17025</b>' : '');
 }
 async function viewEditor(token, id) {
-  updateChrome(id ? 'ویرایش درخواست' : 'ثبت درخواست جدید', id ? 'درخواست #' + faNum(id) : 'اطلاعات نمونه و آزمون درخواستی را وارد کنید');
-  if (!isCust()) {
-    toast('این بخش مخصوص واحدهای مشتری (QC، R&D، مهندسی فروش) است.', 'err');
+  const supEdit = S.me.role === 'sup';
+  if (!isCust() && !supEdit) {
+    toast('این بخش مخصوص واحدهای مشتری (QC، R&D، مهندسی فروش) و سرپرست است.', 'err');
     go('#/requests'); return;
   }
+  if (supEdit && !id) {
+    toast('سرپرست درخواست جدید ثبت نمی‌کند؛ برای مشتری خارج از سامانه از «ثبت مشتری خارجی» استفاده کنید.', 'err');
+    go('#/requests'); return;
+  }
+  updateChrome(id ? 'ویرایش درخواست' : 'ثبت درخواست جدید', id ? 'درخواست #' + faNum(id) : 'اطلاعات نمونه و آزمون درخواستی را وارد کنید');
   let r = {};
   if (id) {
     $('#view').innerHTML = '<div class="loading"><span class="spinner"></span> در حال بارگذاری…</div>';
@@ -1097,7 +1245,12 @@ async function viewEditor(token, id) {
     if (!S.me || token !== S.navTok) return;
     if (d.error) { toast(d.error, 'err'); go('#/requests'); return; }
     r = d.request || {};
-    if (!r.st || (r.st !== 'draft' && r.st !== 'sup')) {
+    if (supEdit) {
+      if (r.st !== 'sup') {
+        toast('سرپرست فقط تا قبل از ارجاع به مسئول آزمون می‌تواند درخواست را ویرایش کند.', 'err');
+        go('#/requests/' + id); return;
+      }
+    } else if (!r.st || (r.st !== 'draft' && r.st !== 'sup')) {
       toast('این درخواست در وضعیتی نیست که قابل ویرایش باشد.', 'err');
       go('#/requests/' + id); return;
     }
@@ -1106,59 +1259,120 @@ async function viewEditor(token, id) {
     const c = await api('/api/catalog');
     if (c.items) S.cat = c.items;
   }
+
+  // نقش ثبت‌کننده (برای ویرایش توسط سرپرست از روی کاربر/درخواست خارجی تشخیص داده می‌شود)
+  let authorRole = S.me.role;
+  if (supEdit) {
+    const us = (S.users || []).find(x => x.u === r.by);
+    authorRole = us ? us.role : (r.by === 'ext' ? 'se' : 'qc');
+  }
+  const isQC = authorRole === 'qc';
+  const isRD = authorRole === 'rd';
+  const isSE = authorRole === 'se';
+  const isExt = r.by === 'ext';
   const kind = r.kind || 'محصولات';
   const prod = kind === 'محصولات';
   const names = S.cat.map(c => c.n);
   if (r.test && names.indexOf(r.test) < 0) names.push(r.test);
-  const salon = ['سالن ۱', 'سالن ۲', 'سالن ۳'];
-  const isQC = S.me.role === 'qc';
-  const isRD = S.me.role === 'rd';
-  const isSE = S.me.role === 'se';
+  const salons = uniqList(['سالن ۱', 'سالن ۲', 'سالن ۳'], S.opts.salons, S.suggest.salon, r.salon ? [r.salon] : []);
+  const grades = uniqList(S.opts.grades, S.suggest.grade, r.grade ? [r.grade] : []);
+  const materials = uniqList(S.opts.materials, S.suggest.material, r.material ? [r.material] : []);
+  const title = id ? 'ویرایش درخواست #' + faNum(id) : 'ثبت درخواست جدید';
+  const backHref = id ? '#/requests/' + id : '#/requests';
 
   $('#view').innerHTML =
-    '<div class="page-title"><div><a class="backlink" href="' + (id ? '#/requests/' + id : '#/requests') + '">' + ic('arrowRight') + ' بازگشت</a>' +
-    '<h1>' + (id ? 'ویرایش درخواست #' + faNum(id) : 'ثبت درخواست جدید') + '</h1>' +
-    '<p>فیلدهای ستاره‌دار الزامی هستند. پس از ارسال، درخواست در کارتابل سرپرست قرار می‌گیرد.</p></div></div>' +
+    '<div class="page-title"><div><a class="backlink" href="' + backHref + '">' + ic('arrowRight') + ' بازگشت</a>' +
+    '<h1>' + title + '</h1>' +
+    '<p>فیلدهای ستاره‌دار الزامی هستند.' + (supEdit ? ' ویرایش سرپرست تا قبل از ارجاع به مسئول آزمون مجاز است.' : ' پس از ارسال، درخواست در کارتابل سرپرست قرار می‌گیرد.') + '</p></div></div>' +
     '<form class="card" id="reqForm"><div class="card-body">' +
-    '<div class="section-title">' + ic('flask') + ' اطلاعات نمونه</div>' +
-    (!isSE ? '<div class="row mb12"><div class="kind-switch" id="kindSwitch">' +
+    '<div class="section-title">' + ic('flask') + ' اطلاعات نمونه' + (id ? ' — ' + esc(ROLE_SHORT[authorRole] || '') : '') + '</div>' +
+    (isQC ? '<div class="row mb12"><div class="kind-switch" id="kindSwitch">' +
       ['محصولات', 'مواد اولیه'].map(k => '<button type="button" data-kind="' + k + '" class="' + (kind === k ? 'on' : '') + '">' + k + '</button>').join('') +
-      '</div><span class="hint">نوع نمونه</span><input type="hidden" id="f_kind" value="' + esc(kind) + '"></div>' : '') +
+      '</div><span class="hint">نوع نمونه (جدول و فیلدهای اختصاصی هر انتخاب). مجموعه فیلدهای این باکس در مراحل بعد به‌عنوان «بچ نامبر» خوانده می‌شود.</span><input type="hidden" id="f_kind" value="' + esc(kind) + '"></div>' : '') +
     '<div class="form-grid">' +
     (isQC ? '<div id="qcProd" class="form-grid" style="grid-column:1/-1;display:' + (prod ? 'grid' : 'none') + '">' +
-      selectField('f_salon', 'سالن تولید', salon, r.salon) + inputField('f_grade', 'گرید', r.grade) + '</div>' : '') +
-    (isSE ? inputField('f_customer', 'نام مشتری / شرکت', r.customer, 'text', '', true) : '') +
-    inputField('f_batch', 'بچ نامبر', r.batch, 'text', '', true) +
-    (isQC ? inputField('f_nb', 'تعداد بچ', r.nb, 'number', 'min="0"') : '') +
-    inputField('f_ns', 'تعداد نمونه', r.ns, 'number', 'min="1"') +
+      selectField('f_salon', 'سالن تولید', salons, r.salon, 'انتخاب سالن…') +
+      selectField('f_grade', 'گرید', grades, r.grade, 'انتخاب گرید…') +
+      inputField('f_nb', 'تعداد بچ', r.nb, 'number', 'min="0"') + '</div>' : '') +
+    (isQC ? '<div id="qcMat" class="form-grid" style="grid-column:1/-1;display:' + (prod ? 'none' : 'grid') + '">' +
+      selectField('f_material', 'نام ماده اولیه', materials, r.material, 'انتخاب ماده اولیه…') + '</div>' : '') +
+    ((isSE || (supEdit && isExt)) ? inputField('f_customer', 'نام مشتری / شرکت', r.customer, 'text', 'list="dl_customer"', true) : '') +
+    (isSE ? inputField('f_req_no', 'شماره درخواست واحد', r.req_no, 'text', 'list="dl_reqno"', !isExt) : '') +
+    inputField('f_batch', 'بچ نامبر', r.batch, 'text', 'list="dl_batch"', true) +
+    (isQC ? inputField('f_ns', 'تعداد نمونه', r.ns, 'number', 'min="1"') : '') +
     '<div class="field span2"><label for="f_test">نام آزمون <span class="req">*</span></label><select id="f_test">' +
     optionList(names, r.test, 'انتخاب آزمون…') + '</select><div class="test-info mt8" id="testInfo">' + testInfoHTML(r.test) + '</div></div>' +
-    (isRD ? inputField('f_form', 'فرمول / ترکیب', r.form) : '') +
-    inputField('f_ctl', 'شاهد / نمونه کنترل', r.ctl) +
-    selectField('f_prio', 'اولویت', PRIORITIES, r.prio || 'عادی') +
-    (!isQC ? dateField('f_due', 'تاریخ تحویل نمونه', r.due) : '') +
+    ((isRD || isSE) ? inputField('f_form', 'فرمول / ترکیب', r.form, 'text', 'list="dl_form"') : '') +
+    ((isQC || isRD) ? inputField('f_ctl', 'شاهد / نمونه کنترل', r.ctl, 'text', 'list="dl_ctl"') : '') +
+    ((isQC || isRD) ? selectField('f_prio', 'اولویت', PRIORITIES, r.prio || 'عادی') : '') +
+    ((isRD || (isSE && supEdit)) ? dateField('f_due', 'تاریخ تحویل نمونه', r.due) : '') +
+    (isSE && !supEdit ? '<div class="field"><label>تاریخ تحویل نمونه</label><div class="readonly-box">توسط آزمایشگاه (مسئول آزمون) تکمیل می‌شود</div></div>' : '') +
     (isSE ? dateField('f_need', 'تاریخ مورد نیاز', r.need) : '') +
     selectField('f_fmt', 'فرمت گزارش‌دهی', ['رسمی', 'غیر رسمی'], r.fmt || 'رسمی') +
     '</div>' +
     '<div class="hr"></div><div class="section-title">' + ic('message') + ' شرایط و توضیحات</div>' +
     '<div class="form-grid"><div class="field span3"><label for="f_cond">شرایط انجام آزمون</label><textarea id="f_cond" rows="2">' + esc(r.cond || '') + '</textarea></div>' +
-    '<div class="field span3"><label for="f_note">توضیحات</label><textarea id="f_note" rows="3" placeholder="هر نکته‌ای که کارشناس باید بداند…">' + esc(r.note || '') + '</textarea></div></div>' +
+    '<div class="field span3"><label for="f_note">توضیحات</label><textarea id="f_note" rows="3" placeholder="هر نکته‌ای که کارشناس باید بداند…">' + esc(r.note || '') + '</textarea></div>' +
+    (supEdit ? '<div class="field span3"><label for="f_snote">یادداشت سرپرست</label><textarea id="f_snote" rows="2">' + esc(r.snote || '') + '</textarea></div>' : '') +
+    '</div>' +
+    (!id && !supEdit ? '<div class="hr"></div><div class="section-title">' + ic('plus') + ' آزمون‌های با شرایط متفاوت</div>' +
+      '<div id="extraRows"></div>' +
+      '<button class="btn ghost sm" type="button" id="addExtra">' + ic('plus') + ' افزودن آزمون / شرط دیگر</button>' +
+      '<div class="hint mt8">طبق سناریو، اگر برای بیش از یک آزمون توضیح یا شرایط متفاوتی لازم است، به تعداد شرایط، درخواست مجزا ثبت می‌شود.</div>' : '') +
+    datalistHTML('dl_batch', suggestValues('batch')) +
+    datalistHTML('dl_customer', suggestValues('customer')) +
+    datalistHTML('dl_reqno', suggestValues('req_no')) +
+    datalistHTML('dl_form', suggestValues('form')) +
+    datalistHTML('dl_ctl', suggestValues('ctl')) +
     '</div><div class="card-foot"><div class="form-actions" style="border:0;padding:0;margin:0">' +
-    '<a class="btn ghost" href="' + (id ? '#/requests/' + id : '#/requests') + '">انصراف</a>' +
-    (id && r.st === 'draft' ? '<button class="btn ghost" type="button" data-target="draft">' + ic('file') + ' ذخیره پیش‌نویس</button>' : '') +
-    '<button class="btn" type="button" data-target="sup">' + ic('send') + ' ارسال به سرپرست</button>' +
+    '<a class="btn ghost" href="' + backHref + '">انصراف</a>' +
+    (supEdit
+      ? '<button class="btn ghost" type="button" data-target="sup">' + ic('check') + ' ذخیره تغییرات</button>' +
+        '<button class="btn" type="button" data-target="off">' + ic('send') + ' ذخیره و ارجاع به مسئول آزمون</button>'
+      : '<button class="btn ghost" type="button" data-target="draft">' + ic('file') + ' ذخیره پیش‌نویس</button>' +
+        '<button class="btn" type="button" data-target="sup">' + ic('send') + ' ارسال به سرپرست</button>') +
     '</div></div></form>';
 
-  $$('#kindSwitch [data-kind]').forEach(b => {
-    b.onclick = () => {
-      $$('#kindSwitch [data-kind]').forEach(x => x.classList.remove('on'));
-      b.classList.add('on');
-      $('#f_kind').value = b.dataset.kind;
-      const qc = $('#qcProd');
-      if (qc) qc.style.display = b.dataset.kind === 'محصولات' ? 'grid' : 'none';
+  const kindSwitch = $('#kindSwitch');
+  if (kindSwitch) {
+    $$('#kindSwitch [data-kind]').forEach(b => {
+      b.onclick = () => {
+        $$('#kindSwitch [data-kind]').forEach(x => x.classList.remove('on'));
+        b.classList.add('on');
+        $('#f_kind').value = b.dataset.kind;
+        const p = $('#qcProd'), m = $('#qcMat');
+        if (p) p.style.display = b.dataset.kind === 'محصولات' ? 'grid' : 'none';
+        if (m) m.style.display = b.dataset.kind === 'مواد اولیه' ? 'grid' : 'none';
+      };
+    });
+  }
+  if ($('#f_test')) $('#f_test').onchange = () => { $('#testInfo').innerHTML = testInfoHTML(val('#f_test')); };
+
+  const extraHTML = () =>
+    '<div class="extra-row form-grid" style="grid-column:1/-1;border-top:1px dashed var(--line);padding-top:10px;margin-top:10px">' +
+    '<div class="field"><label>نام آزمون</label><select class="x-test">' + optionList(names, '', 'انتخاب آزمون…') + '</select></div>' +
+    '<div class="field"><label>تعداد نمونه</label><input class="x-ns" type="number" min="1"></div>' +
+    '<div class="field"><label>شاهد / کنترل</label><input class="x-ctl"></div>' +
+    '<div class="field"><label>شرایط انجام آزمون</label><textarea class="x-cond" rows="1"></textarea></div>' +
+    '<div class="field"><label>توضیحات</label><textarea class="x-note" rows="1"></textarea></div>' +
+    '<div class="field"><label>&nbsp;</label><button class="btn danger sm x-del" type="button">' + ic('trash') + ' حذف</button></div></div>';
+  const addExtra = $('#addExtra');
+  if (addExtra) {
+    addExtra.onclick = () => {
+      $('#extraRows').insertAdjacentHTML('beforeend', extraHTML());
     };
-  });
-  $('#f_test').onchange = () => { $('#testInfo').innerHTML = testInfoHTML(val('#f_test')); };
+    $('#extraRows').addEventListener('click', e => {
+      const d = e.target.closest('.x-del');
+      if (d) d.closest('.extra-row').remove();
+    });
+  }
+  const readExtras = () => $$('#extraRows .extra-row').map(row => ({
+    test: row.querySelector('.x-test').value,
+    ns: row.querySelector('.x-ns').value,
+    ctl: row.querySelector('.x-ctl').value.trim(),
+    cond: row.querySelector('.x-cond').value.trim(),
+    note: row.querySelector('.x-note').value.trim()
+  })).filter(x => x.test);
 
   $$('[data-target]').forEach(btn => {
     btn.onclick = async () => {
@@ -1167,22 +1381,61 @@ async function viewEditor(token, id) {
       const needIso = jdISO('#f_need');
       if (needIso === null) { toast('تاریخ مورد نیاز معتبر نیست؛ نمونه: ۱۴۰۵/۰۹/۱۷', 'err'); $('#f_need').focus(); return; }
       const data = {
-        kind: val('#f_kind') || 'محصولات', salon: val('#f_salon'), grade: val('#f_grade'),
+        kind: $('#f_kind') ? (val('#f_kind') || 'محصولات') : (r.kind || 'محصولات'),
+        salon: val('#f_salon'), grade: val('#f_grade'), material: val('#f_material'),
         batch: val('#f_batch'), nb: val('#f_nb'), ns: val('#f_ns'), test: val('#f_test'),
         form: val('#f_form'), ctl: val('#f_ctl'), prio: val('#f_prio') || 'عادی',
         due: dueIso || '', need: needIso || '', fmt: val('#f_fmt') || 'رسمی',
-        cond: val('#f_cond'), note: val('#f_note'), customer: val('#f_customer')
+        cond: val('#f_cond'), note: val('#f_note'), customer: val('#f_customer'),
+        req_no: val('#f_req_no'), snote: val('#f_snote')
       };
+      // فیلدهایی که در این نقش/مرحله قابل ویرایش نیستند، اصلاً ارسال نشوند تا مقدار قبلی پاک نشود
+      if (!$('#f_due')) delete data.due;
+      if (!$('#f_need')) delete data.need;
+      if (!$('#f_nb')) delete data.nb;
+      if (!$('#f_prio')) delete data.prio;
+      if (!$('#f_ctl')) delete data.ctl;
+      if (!$('#f_form')) delete data.form;
+      if (!$('#f_customer')) delete data.customer;
+      if (!$('#f_req_no')) delete data.req_no;
+      if (!$('#f_snote')) delete data.snote;
+      if ($('#f_kind') && data.kind === 'مواد اولیه') { delete data.salon; delete data.grade; delete data.nb; }
+      if ($('#f_kind') && data.kind === 'محصولات') delete data.material;
       if (!data.batch) { toast('بچ نامبر را وارد کنید.', 'err'); $('#f_batch').focus(); return; }
       if (!data.test) { toast('نام آزمون را انتخاب کنید.', 'err'); $('#f_test').focus(); return; }
       const target = btn.dataset.target;
+      if (isSE && !isExt && target !== 'draft' && !data.req_no) {
+        toast('شماره درخواست واحد مهندسی فروش الزامی است.', 'err');
+        if ($('#f_req_no')) $('#f_req_no').focus();
+        return;
+      }
       $$('[data-target]').forEach(b => b.disabled = true);
       try {
         let res;
-        if (id) res = await api('/api/requests/' + id, { method: 'PUT', body: { to: target, fields: data, note: target === 'sup' ? 'ارسال/به‌روزرسانی توسط مشتری' : 'ذخیره پیش‌نویس' } });
-        else res = await api('/api/requests', { method: 'POST', body: Object.assign({}, data, { st: target }) });
+        if (id) {
+          const noteTxt = supEdit
+            ? (target === 'off' ? 'ارجاع توسط سرپرست' : 'ویرایش توسط سرپرست')
+            : (target === 'sup' ? 'ارسال/به‌روزرسانی توسط مشتری' : 'ذخیره پیش‌نویس');
+          res = await api('/api/requests/' + id, { method: 'PUT', body: { to: target, fields: data, note: noteTxt } });
+        } else {
+          res = await api('/api/requests', { method: 'POST', body: Object.assign({}, data, { st: target }) });
+          if (!res.error && target === 'sup') {
+            const extras = readExtras();
+            let made = 1;
+            for (const ex of extras) {
+              const body2 = Object.assign({}, data, {
+                st: 'sup', test: ex.test, ns: ex.ns || data.ns, ctl: ex.ctl, cond: ex.cond, note: ex.note
+              });
+              const rr = await api('/api/requests', { method: 'POST', body: body2 });
+              if (!rr.error) made++;
+            }
+            if (made > 1) toast(faNum(made) + ' درخواست مجزا (به تعداد شرایط) ثبت شد.', 'ok');
+          }
+        }
         if (res.error) { toast(res.error, 'err'); return; }
-        toast(target === 'sup' ? 'درخواست ثبت و برای سرپرست ارسال شد.' : 'پیش‌نویس ذخیره شد.', 'ok');
+        if (!(target === 'sup' && !id && readExtras().length)) {
+          toast(target === 'sup' ? (supEdit ? 'تغییرات ذخیره و به مسئول آزمون ارجاع شد.' : 'درخواست ثبت و برای سرپرست ارسال شد.') : (target === 'off' ? 'تغییرات ذخیره و ارجاع شد.' : 'پیش‌نویس ذخیره شد.'), 'ok');
+        }
         await loadCommon();
         go('#/requests/' + (res.id || id));
       } finally {
@@ -1199,13 +1452,18 @@ function openExternalDialog() {
   const names = S.cat.map(c => c.n);
   openDialog('ثبت درخواست مشتری خارجی',
     '<form id="extForm" class="form-grid two">' +
-    '<div class="field span2"><label for="x_customer">نام مشتری / شرکت <span class="req">*</span></label><input id="x_customer"></div>' +
-    '<div class="field"><label for="x_batch">بچ نامبر <span class="req">*</span></label><input id="x_batch"></div>' +
+    '<div class="field span2"><label for="x_customer">نام مشتری / شرکت <span class="req">*</span></label><input id="x_customer" list="dlx_customer"></div>' +
+    '<div class="field"><label for="x_req_no">شماره درخواست مشتری</label><input id="x_req_no" list="dlx_reqno"></div>' +
+    '<div class="field"><label for="x_batch">بچ نامبر <span class="req">*</span></label><input id="x_batch" list="dlx_batch"></div>' +
     '<div class="field"><label for="x_test">آزمون <span class="req">*</span></label><select id="x_test">' + optionList(names, '', 'انتخاب…') + '</select></div>' +
     '<div class="field"><label for="x_need">تاریخ مورد نیاز</label><div class="jdate"><input id="x_need" type="text" inputmode="numeric" autocomplete="off" data-jdate placeholder="۱۴۰۵/۰۹/۱۷"><button type="button" class="jdate-btn" tabindex="-1" aria-label="انتخاب تاریخ از تقویم">' + ic('calendar') + '</button></div></div>' +
+    '<div class="field"><label for="x_due">تاریخ تحویل نمونه</label><div class="jdate"><input id="x_due" type="text" inputmode="numeric" autocomplete="off" data-jdate placeholder="۱۴۰۵/۰۹/۱۷"><button type="button" class="jdate-btn" tabindex="-1" aria-label="انتخاب تاریخ از تقویم">' + ic('calendar') + '</button></div></div>' +
     '<div class="field"><label for="x_amount">مبلغ پیش‌فاکتور (ریال)</label><input id="x_amount" type="number" min="0" step="1000" placeholder="۰"></div>' +
     '<div class="field span2"><label for="x_note">توضیحات</label><textarea id="x_note" rows="2"></textarea></div>' +
-    '<div class="span2 note">با ثبت این فرم، درخواست مستقیماً به کارتابل مسئول آزمون می‌رود و در صورت وارد کردن مبلغ، پیش‌فاکتور صادر می‌شود.</div>' +
+    datalistHTML('dlx_customer', suggestValues('customer')) +
+    datalistHTML('dlx_reqno', suggestValues('req_no')) +
+    datalistHTML('dlx_batch', suggestValues('batch')) +
+    '<div class="span2 note">با ثبت این فرم، درخواست مستقیماً به کارتابل مسئول آزمون می‌رود و در صورت وارد کردن مبلغ، پیش‌فاکتور صادر و بایگانی می‌شود.</div>' +
     '<div class="span2 btn-row" style="justify-content:flex-end"><button class="btn ghost" type="button" data-x>انصراف</button><button class="btn" type="submit">' + ic('check') + ' ثبت درخواست</button></div>' +
     '</form>',
     d => {
@@ -1214,7 +1472,13 @@ function openExternalDialog() {
         e.preventDefault();
         const needIso = jdISO('#x_need');
         if (needIso === null) { toast('تاریخ مورد نیاز معتبر نیست؛ نمونه: ۱۴۰۵/۰۹/۱۷', 'err'); return; }
-        const body = { ext: val('#x_customer'), batch: val('#x_batch'), test: val('#x_test'), need: needIso || '', amount: val('#x_amount'), note: val('#x_note') };
+        const dueIso = jdISO('#x_due');
+        if (dueIso === null) { toast('تاریخ تحویل نمونه معتبر نیست؛ نمونه: ۱۴۰۵/۰۹/۱۷', 'err'); return; }
+        const body = {
+          ext: val('#x_customer'), batch: val('#x_batch'), test: val('#x_test'),
+          need: needIso || '', due: dueIso || '', req_no: val('#x_req_no'),
+          amount: val('#x_amount'), note: val('#x_note')
+        };
         if (!body.ext || !body.batch || !body.test) { toast('نام مشتری، بچ و آزمون الزامی است.', 'err'); return; }
         const b = e.target.querySelector('button[type=submit]'); b.disabled = true;
         const r = await api('/api/requests', { method: 'POST', body: body });
@@ -1243,22 +1507,96 @@ function stepBar(st) {
 function resultBox(r) {
   const res = r.res;
   if (!res) return '';
+  S.rawMap[r.id] = r;
   const params = Array.isArray(res.params) ? res.params : [];
+  const unit = testUnitOf(r);
+  const unc = r.testUnc || '';
   const body = params.length
-    ? '<table>' + params.map(p => '<tr><td>' + esc(p.n) + '</td><td class="v">' + faNum(p.v) + ' <span class="tiny muted">' + esc(r.testUnit || '') + '</span></td></tr>').join('') + '</table>'
+    ? '<div class="tw"><table class="tbl"><thead><tr><th>پارامتر</th><th>مقدار</th><th>واحد</th><th>عدم قطعیت</th></tr></thead><tbody>' +
+      params.map(p => '<tr><td>' + esc(p.n) + '</td><td class="v">' + faNum(p.v) + '</td><td>' + esc(unit) + '</td><td class="mini">' + esc(unc || '—') + '</td></tr>').join('') +
+      '</tbody></table></div>'
     : '';
   const hist = Array.isArray(r.resHistory) && r.resHistory.length
     ? '<details class="history"><summary>سابقه ' + faNum(r.resHistory.length) + ' نتیجه قبلی</summary>' +
-      r.resHistory.map(h => '<div class="note mt8"><b>' + faNum(h.final) + ' ' + esc(r.testUnit || '') + '</b> — ' + fmtDate(h.date) +
+      r.resHistory.map(h => '<div class="note mt8"><b>' + faNum(h.final) + ' ' + esc(unit) + '</b> — ' + fmtDate(h.date) +
         (h.reason ? ' · ' + esc(h.reason) : '') + '</div>').join('') + '</details>'
     : '';
   return '<div class="card result-box"><div class="result-head"><div><b>نتیجه ثبت‌شده آزمون</b>' +
-    '<div class="tiny">' + (res.by ? 'کارشناس: ' + esc(res.by) + ' · ' : '') + fmtDate(res.date) + '</div></div>' +
-    '<div class="result-final">' + faNum(res.final) + ' <small>' + esc(r.testUnit || '') + '</small></div></div>' +
+    '<div class="tiny">' + (res.by ? 'کارشناس: ' + esc(res.by) + ' · ' : '') + fmtDate(res.date) +
+    (res.edited_at ? ' · ویرایش: ' + fmtDate(res.edited_at) : '') + '</div></div>' +
+    '<button type="button" class="result-final rawbtn" data-raw="' + r.id + '" title="مشاهده صفحه آزمون و داده خام">' +
+    faNum(res.final) + ' <small>' + esc(unit) + '</small></button></div>' +
     '<div class="result-body">' + body +
+    (unc ? '<div class="tiny muted mt8">عدم قطعیت اندازه‌گیری: ' + esc(unc) + (r.testRange ? ' · محدوده پذیرش: ' + esc(r.testRange) : '') + '</div>' : '') +
     (res.env ? '<div class="tiny muted mt8">شرایط محیطی ثبت‌شده: ' + esc(res.env) + '</div>' : '') +
+    (res.anote ? '<div class="note mt8"><b>توضیحات کارشناس:</b> ' + esc(res.anote) + '</div>' : '') +
     hist + '</div></div>';
 }
+function resultEditorHTML(r, pfx) {
+  const params = testParamsOf(r);
+  const res = r.res || {};
+  const unit = testUnitOf(r);
+  const old = Array.isArray(res.params) ? res.params : [];
+  let inputs;
+  if (params.length) {
+    inputs = '<div class="form-grid" id="' + pfx + 'Params">' + params.map(p => {
+      const prev = old.find(x => x.n === p);
+      return '<div class="field"><label>' + esc(p) + ' <span class="tiny muted">(' + esc(unit) + ')</span></label>' +
+        '<input data-rp="' + esc(p) + '" type="number" step="any" inputmode="decimal" value="' + (prev && isFinite(prev.v) ? prev.v : '') + '"></div>';
+    }).join('') +
+      '<div class="field"><label>نتیجه نهایی محاسبه‌شده</label><div class="result-final" id="' + pfx + 'Live">' +
+      (res.final !== undefined && res.final !== null ? faNum(res.final) : '—') + '</div></div></div>' +
+      '<div class="hint">نتیجه نهایی بر اساس فرمول تعریف‌شده آزمون (' + esc(r.testFormula || 'میانگین') + ') محاسبه می‌شود.</div>';
+  } else {
+    inputs = '<div class="form-grid"><div class="field"><label>نتیجه نهایی <span class="tiny muted">(' + esc(unit) + ')</span></label>' +
+      '<input id="' + pfx + 'Final" type="number" step="any" inputmode="decimal" value="' +
+      (res.final !== undefined && res.final !== null ? res.final : '') + '"></div></div>';
+  }
+  return inputs +
+    '<div class="field mt12"><label for="' + pfx + 'Env">شرایط محیطی ثبت‌شده</label>' +
+    '<input id="' + pfx + 'Env" value="' + esc(res.env || r.testEnv || '') + '"></div>' +
+    '<div class="field"><label for="' + pfx + 'Anote">توضیحات کارشناس</label>' +
+    '<textarea id="' + pfx + 'Anote" rows="2">' + esc(res.anote || '') + '</textarea></div>';
+}
+function readResultFrom(prefix, r) {
+  const env = val('#' + prefix + 'Env'), anote = val('#' + prefix + 'Anote');
+  const wrap = document.getElementById(prefix + 'Params');
+  if (wrap) {
+    const ps = [];
+    let bad = false;
+    $$('input[data-rp]', wrap).forEach(i => {
+      const v = parseFloat(i.value);
+      if (!isFinite(v)) { bad = true; return; }
+      ps.push({ n: i.dataset.rp, v: v });
+    });
+    if (bad || !ps.length) return { error: 'همه پارامترها را به‌صورت عدد وارد کنید.' };
+    const fin = calcFinalJS(r.testFormula, ps);
+    if (fin === null || !isFinite(fin)) return { error: 'نتیجه قابل محاسبه نیست؛ فرمول یا مقادیر را بررسی کنید.' };
+    return { res: { final: fin, params: ps, env: env, anote: anote } };
+  }
+  const fin = parseFloat(val('#' + prefix + 'Final'));
+  if (!isFinite(fin)) return { error: 'نتیجه را وارد کنید.' };
+  return { res: { final: fin, params: [], env: env, anote: anote } };
+}
+function bindResultEditor(prefix, r) {
+  const wrap = document.getElementById(prefix + 'Params');
+  if (!wrap) return;
+  const out = document.getElementById(prefix + 'Live');
+  const upd = () => {
+    const ps = [];
+    let bad = false;
+    $$('input[data-rp]', wrap).forEach(i => {
+      const v = parseFloat(i.value);
+      if (!isFinite(v)) bad = true; else ps.push({ n: i.dataset.rp, v: v });
+    });
+    if (bad || !ps.length) { if (out) out.textContent = '—'; return; }
+    const f = calcFinalJS(r.testFormula, ps);
+    if (out) out.textContent = f === null ? '—' : faNum(f);
+  };
+  $$('input[data-rp]', wrap).forEach(i => i.addEventListener('input', upd));
+  upd();
+}
+
 function actionPanelHTML(r) {
   const role = S.me.role, st = r.st;
   if (st === 'done') {
@@ -1278,7 +1616,7 @@ function actionPanelHTML(r) {
     }
     if (st === 'cust') {
       return '<div class="action-box"><h3>' + ic('check') + ' نتیجه آماده تایید شماست</h3>' +
-        '<p class="small">نتیجه آزمون را بررسی کنید. در صورت تایید، درخواست بایگانی نهایی می‌شود؛ در صورت رد، برای بررسی مجدد به سرپرست برمی‌گردد.</p>' +
+        '<p class="small">نتیجه آزمون را بررسی کنید. در صورت تایید، درخواست بایگانی نهایی می‌شود؛ در صورت رد، به‌عنوان درخواست تکرار با اولویت فوری به سرپرست برمی‌گردد.</p>' +
         '<div class="field"><label for="actNote">توضیح شما (اختیاری)</label><textarea id="actNote" rows="2" placeholder="مثلاً علت رد نتیجه…"></textarea></div>' +
         '<div class="btn-row"><button class="btn" type="button" data-act="approve">' + ic('check') + ' تایید و بایگانی</button>' +
         '<button class="btn danger" type="button" data-act="reject">' + ic('x') + ' رد نتیجه و درخواست تکرار</button></div></div>';
@@ -1287,17 +1625,23 @@ function actionPanelHTML(r) {
   }
   if (role === 'sup') {
     if (st === 'sup') {
+      const prioField = r.by === 'se'
+        ? '<div class="field"><label>اولویت (از تاریخ تحویل نمونه)</label><div class="result-final mini">' + ic('calendar') + ' ' + fmtDateOnly(r.due) + '</div></div>'
+        : '<div class="field"><label for="actPrio">اولویت</label><select id="actPrio">' + optionList(PRIORITIES, r.prio || 'عادی') + '</select></div>';
       return '<div class="action-box"><h3>' + ic('check') + ' بررسی درخواست جدید</h3>' +
-        '<div class="form-grid two"><div class="field"><label for="actPrio">اولویت</label><select id="actPrio">' +
-        optionList(PRIORITIES, r.prio || 'عادی') + '</select></div>' +
+        (r.by === 'se' ? '<div class="note mb12">این درخواست از واحد مهندسی فروش است؛ اولویت از ستون «تاریخ تحویل نمونه» خوانده می‌شود.</div>' : '') +
+        '<div class="form-grid two">' + prioField +
         '<div class="field"><label for="actNote">یادداشت / توضیح برای مسئول آزمون</label><input id="actNote" value="' + esc(r.snote || '') + '"></div></div>' +
-        '<div class="btn-row mt12"><button class="btn" type="button" data-act="refer">' + ic('send') + ' ارجاع به مسئول آزمون</button>' +
+        '<div class="btn-row mt12"><button class="btn ghost" type="button" data-act="refer">' + ic('send') + ' ارجاع به مسئول آزمون</button>' +
+        '<a class="btn ghost" href="#/requests/' + r.id + '/edit">' + ic('edit') + ' ویرایش کامل</a>' +
         '<button class="btn ghost" type="button" data-act="return">' + ic('arrowLeft') + ' عودت به مشتری</button></div></div>';
     }
     if (st === 'supR') {
       return '<div class="action-box"><h3>' + ic('shield') + ' تایید نهایی نتیجه</h3>' +
-        '<p class="small">نتیجه توسط کارشناس ثبت و مسئول آزمون تایید شده است. پس از تایید شما نتیجه برای مشتری ارسال می‌شود.</p>' +
-        '<div class="field"><label for="actNote">توضیح (اختیاری)</label><textarea id="actNote" rows="2"></textarea></div>' +
+        '<p class="small">نتیجه توسط کارشناس ثبت و مسئول آزمون بررسی کرده است. می‌توانید مقادیر را ویرایش، سپس تایید یا عودت کنید.</p>' +
+        (r.testCost ? '<div class="note mb12"><b>هزینه انجام آزمون:</b> ' + money(r.testCost) + '</div>' : '') +
+        resultEditorHTML(r, 'spr') +
+        '<div class="field mt12"><label for="actNote">توضیح (اختیاری)</label><textarea id="actNote" rows="2"></textarea></div>' +
         '<div class="btn-row"><button class="btn" type="button" data-act="supApprove">' + ic('check') + ' تایید و ارسال به مشتری</button>' +
         '<button class="btn ghost" type="button" data-act="supReturn">' + ic('arrowLeft') + ' عودت به مسئول آزمون</button></div></div>';
     }
@@ -1307,18 +1651,21 @@ function actionPanelHTML(r) {
     if (st === 'off') {
       const opts = S.analysts.length ? optionList(S.analysts.map(a => ({ v: a.name, t: a.name })), '') : '<option value="">کارشناسی فعال نیست</option>';
       return '<div class="action-box"><h3>' + ic('users') + ' ارجاع درخواست به کارشناس</h3>' +
+        (r.by === 'se' ? '<div class="note mb12">اولویت این درخواست از تاریخ تحویل نمونه: <b>' + fmtDateOnly(r.due) + '</b></div>' : '') +
         '<div class="form-grid two">' +
         '<div class="field"><label for="actDelivery">تایید تحویل نمونه</label><select id="actDelivery">' +
         optionList(['تایید', 'رد', 'عدم تحویل نمونه'], 'تایید') + '</select></div>' +
         '<div class="field"><label for="actAnalyst">کارشناس آزمایشگاه</label><select id="actAnalyst">' + opts + '</select></div>' +
-        '<div class="field span2"><label for="actNote">توضیح برای کارشناس / مشتری</label><textarea id="actNote" rows="2">' + esc(r.onote || '') + '</textarea></div></div>' +
+        '<div class="field span2"><label for="actNote">توضیح برای کارشناس / سرپرست</label><textarea id="actNote" rows="2">' + esc(r.onote || '') + '</textarea></div></div>' +
         '<div class="btn-row mt12"><button class="btn" type="button" data-act="assign" ' + (S.analysts.length ? '' : 'disabled') + '>' + ic('send') + ' ثبت و ارجاع</button>' +
-        '<span class="hint">اگر تحویل نمونه تایید نشود، درخواست برای مشتری عودت داده می‌شود.</span></div></div>';
+        '<span class="hint">اگر تحویل نمونه تایید نشود، درخواست جهت تعیین تکلیف به سرپرست عودت داده می‌شود.</span></div></div>';
     }
     if (st === 'offR') {
       const opts = S.analysts.length ? optionList(S.analysts.map(a => ({ v: a.name, t: a.name })), r.analyst || '') : '<option value="">—</option>';
       return '<div class="action-box"><h3>' + ic('check') + ' بررسی نتیجه کارشناس</h3>' +
-        '<div class="form-grid two"><div class="field"><label for="actAnalyst">در صورت رد: ارجاع به کارشناس</label><select id="actAnalyst">' + opts + '</select></div>' +
+        '<p class="small">می‌توانید مقادیر نتیجه را ویرایش کنید و سپس تایید یا برای اصلاح به کارشناس عودت دهید.</p>' +
+        resultEditorHTML(r, 'ofr') +
+        '<div class="form-grid two mt12"><div class="field"><label for="actAnalyst">در صورت رد: ارجاع به کارشناس</label><select id="actAnalyst">' + opts + '</select></div>' +
         '<div class="field"><label for="actNote">توضیح</label><textarea id="actNote" rows="1"></textarea></div></div>' +
         '<div class="btn-row mt12"><button class="btn" type="button" data-act="offApprove">' + ic('check') + ' تایید و ارسال به سرپرست</button>' +
         '<button class="btn danger" type="button" data-act="offReject">' + ic('refresh') + ' رد و ارجاع مجدد</button></div></div>';
@@ -1327,26 +1674,10 @@ function actionPanelHTML(r) {
   }
   if (role === 'an') {
     if (st === 'an') {
-      const cat = S.cat.find(c => c.n === r.test) || {};
-      const params = (Array.isArray(r.testParams) && r.testParams.length) ? r.testParams : (cat.params || []);
-      const env = r.testEnv || cat.env || '';
-      let inputs = '';
-      if (params.length) {
-        inputs = '<div class="form-grid" id="paramInputs">' + params.map((p, i) =>
-          '<div class="field"><label for="rp' + i + '">' + esc(p) + ' <span class="tiny muted">(' + esc(r.testUnit || cat.unit || '') + ')</span></label>' +
-          '<input id="rp' + i + '" data-rp="' + esc(p) + '" type="number" step="any" inputmode="decimal"></div>'
-        ).join('') + '<div class="field"><label>نتیجه محاسبه‌شده (میانگین)</label><div class="result-final" id="liveFinal">—</div></div></div>' +
-          '<div class="hint">نتیجه نهایی به‌صورت میانگین پارامترهای واردشده محاسبه و ثبت می‌شود.</div>';
-      } else {
-        inputs = '<div class="form-grid"><div class="field"><label for="rfinal">نتیجه نهایی <span class="tiny muted">(' + esc(r.testUnit || cat.unit || '') + ')</span></label>' +
-          '<input id="rfinal" type="number" step="any" inputmode="decimal"></div></div>';
-      }
       return '<div class="action-box"><h3>' + ic('flask') + ' ثبت نتیجه آزمون</h3>' +
         '<p class="small">' + esc(r.test || '') + (r.testStd ? ' · استاندارد ' + esc(r.testStd) : '') + (r.analyst ? ' · ارجاع به ' + esc(r.analyst) : '') + '</p>' +
         (r.onote ? '<div class="note mb12">توضیح مسئول آزمون: ' + esc(r.onote) + '</div>' : '') +
-        inputs +
-        '<div class="field mt12"><label for="actEnv">شرایط محیطی ثبت‌شده</label><input id="actEnv" value="' + esc(env) + '"></div>' +
-        '<div class="field"><label for="actNote">توضیحات کارشناس</label><textarea id="actNote" rows="2"></textarea></div>' +
+        resultEditorHTML(r, 'an') +
         '<div class="btn-row mt12"><button class="btn" type="button" data-act="result">' + ic('check') + ' ثبت و ارسال نتیجه</button>' +
         '<span class="hint">فایل‌های نتیجه را می‌توانید از بخش پیوست‌ها بارگذاری کنید.</span></div></div>';
     }
@@ -1372,7 +1703,8 @@ async function viewDetail(token, sid) {
   const invoices = d.invoices || [];
   updateChrome('درخواست #' + faNum(r.id), (r.customer || r.byName || '') + ' · ' + (r.test || '') + ' · بچ ' + (r.batch || '—'));
 
-  const editable = CUST_ROLES.indexOf(S.me.role) >= 0 && (r.st === 'draft' || r.st === 'sup');
+  const editable = (CUST_ROLES.indexOf(S.me.role) >= 0 && (r.st === 'draft' || r.st === 'sup')) ||
+    (S.me.role === 'sup' && r.st === 'sup');
   const top =
     '<a class="backlink" href="#/requests">' + ic('arrowRight') + ' بازگشت به کارتابل</a>' +
     '<div class="detail-top"><div><h1>درخواست #' + faNum(r.id) + ' ' + statusPill(r.st) + (needsMe(r) ? ' <span class="pill teal plain">اقدام شما</span>' : '') + '</h1>' +
@@ -1383,17 +1715,20 @@ async function viewDetail(token, sid) {
   const meta =
     metaItem('مشتری / واحد', esc(r.customer || r.byName || '—')) +
     metaItem('بچ نامبر', esc(r.batch || '—')) +
+    (r.batch_full && r.batch_full !== r.batch ? metaItem('شناسه بچ (مجموعه QC)', esc(r.batch_full)) : '') +
     metaItem('آزمون', esc(r.test || '—')) +
+    (r.testAbbr ? metaItem('عنوان اختصاری', esc(r.testAbbr)) : '') +
+    (r.testSci ? metaItem('نام علمی', esc(r.testSci)) : '') +
     metaItem('استاندارد', esc(r.testStd || '—')) +
     metaItem('واحد', esc(r.testUnit || '—')) +
     metaItem('شرایط محیطی', esc(r.testEnv || '—')) +
     metaItem('کارشناس', esc(r.analyst || '—')) +
-    metaItem('اولویت', prioPill(r.prio)) +
-    metaItem('تعداد نمونه', esc(r.ns || '—')) +
+    metaItem('اولویت', prioCell(r)) +
+    metaItem('تعداد نمونه', r.ns ? faNum(r.ns) : '—') +
     (r.kind ? metaItem('نوع نمونه', esc(r.kind)) : '') +
     (r.salon ? metaItem('سالن', esc(r.salon)) : '') +
     (r.grade ? metaItem('گرید', esc(r.grade)) : '') +
-    (r.nb ? metaItem('تعداد بچ', esc(r.nb)) : '') +
+    (r.nb ? metaItem('تعداد بچ', faNum(r.nb)) : '') +
     (r.form ? metaItem('فرمول', esc(r.form)) : '') +
     (r.ctl ? metaItem('شاهد', esc(r.ctl)) : '') +
     (r.due ? metaItem('تحویل نمونه', fmtDateOnly(r.due)) : '') +
@@ -1480,63 +1815,53 @@ async function viewDetail(token, sid) {
     await loadCommon();
     await route();
   };
+  /* ویرایشگر نتیجه در مراحل ۳ تا ۶ (کارشناس، مسئول آزمون، سرپرست) */
+  bindResultEditor('an', r);
+  bindResultEditor('ofr', r);
+  bindResultEditor('spr', r);
+
+  const withResult = (prefix, to, extra, note) => {
+    const got = readResultFrom(prefix, r);
+    if (got.error) { toast(got.error, 'err'); return; }
+    return transition(to, Object.assign({ res: got.res }, extra || {}), note);
+  };
+
   $$('[data-act]').forEach(btn => {
     btn.onclick = async () => {
       const act = btn.dataset.act;
       if (act === 'send') return transition('sup', {}, 'ارسال به سرپرست توسط مشتری');
       if (act === 'approve') return transition('done', {}, val('#actNote') || 'تایید نتیجه توسط مشتری');
       if (act === 'reject') {
-        if (!confirm('نتیجه رد شود و درخواست برای بررسی مجدد به سرپرست برگردد؟')) return;
+        if (!confirm('نتیجه رد شود و درخواست تکرار با اولویت فوری به سرپرست برگردد؟')) return;
         return transition('sup', {}, val('#actNote') || 'رد نتیجه توسط مشتری');
       }
-      if (act === 'refer') return transition('off', { prio: val('#actPrio'), snote: val('#actNote') }, val('#actNote'));
+      if (act === 'refer') {
+        const f = { snote: val('#actNote') };
+        if (r.by !== 'se' && val('#actPrio')) f.prio = val('#actPrio');
+        return transition('off', f, val('#actNote'));
+      }
       if (act === 'return') return transition('draft', { snote: val('#actNote') }, val('#actNote') || 'عودت به مشتری');
-      if (act === 'supApprove') return transition('cust', {}, val('#actNote') || 'تایید نهایی سرپرست');
-      if (act === 'supReturn') return transition('offR', {}, val('#actNote') || 'عودت به مسئول آزمون');
+      if (act === 'supApprove') return withResult('spr', 'cust', {}, val('#actNote') || 'تایید نهایی سرپرست');
+      if (act === 'supReturn') return withResult('spr', 'offR', {}, val('#actNote') || 'عودت به مسئول آزمون');
       if (act === 'assign') {
         const delivery = val('#actDelivery') || 'تایید';
         const analyst = val('#actAnalyst');
         if (delivery === 'تایید' && !analyst) { toast('کارشناس را انتخاب کنید.', 'err'); return; }
         return transition('an', { delivery: delivery, analyst: analyst, onote: val('#actNote') }, val('#actNote') || 'تحویل نمونه: ' + delivery);
       }
-      if (act === 'offApprove') return transition('supR', {}, val('#actNote') || 'تایید نتیجه توسط مسئول آزمون');
+      if (act === 'offApprove') return withResult('ofr', 'supR', {}, val('#actNote') || 'تایید نتیجه توسط مسئول آزمون');
       if (act === 'offReject') {
         if (!confirm('نتیجه رد و به کارشناس ارجاع مجدد شود؟')) return;
         return transition('an', { analyst: val('#actAnalyst') }, val('#actNote') || 'رد نتیجه و ارجاع مجدد');
       }
       if (act === 'result') {
-        const ps = [];
-        let final = null;
-        const inputs = $$('[data-rp]');
-        if (inputs.length) {
-          let sum = 0, bad = false;
-          inputs.forEach(inp => {
-            const v = parseFloat(inp.value);
-            if (!isFinite(v)) { bad = true; return; }
-            ps.push({ n: inp.dataset.rp, v: v });
-            sum += v;
-          });
-          if (bad) { toast('همه پارامترها را به‌صورت عدد وارد کنید.', 'err'); return; }
-          final = Math.round((sum / inputs.length) * 1000) / 1000;
-        } else {
-          final = parseFloat(val('#rfinal'));
-          if (!isFinite(final)) { toast('نتیجه را وارد کنید.', 'err'); return; }
-        }
-        if (!confirm('نتیجه ' + faNum(final) + ' ' + (r.testUnit || '') + ' ثبت و برای بررسی ارسال شود؟')) return;
-        return transition('offR', { res: { final: final, params: ps, env: val('#actEnv') } }, val('#actNote'));
+        const got = readResultFrom('an', r);
+        if (got.error) { toast(got.error, 'err'); return; }
+        if (!confirm('نتیجه ' + faNum(got.res.final) + ' ' + (testUnitOf(r) || '') + ' ثبت و برای بررسی ارسال شود؟')) return;
+        return transition('offR', { res: got.res }, val('#actNote'));
       }
     };
   });
-
-  const live = () => {
-    const inputs = $$('[data-rp]');
-    const out = $('#liveFinal');
-    if (!out || !inputs.length) return;
-    let sum = 0, n = 0;
-    inputs.forEach(i => { const v = parseFloat(i.value); if (isFinite(v)) { sum += v; n++; } });
-    out.textContent = n === inputs.length && n ? faNum(Math.round((sum / n) * 1000) / 1000) : '—';
-  };
-  $$('[data-rp]').forEach(i => { i.addEventListener('input', live); });
 
   const up = $('#uploadBtn');
   if (up) up.onclick = async () => {
@@ -1637,7 +1962,7 @@ async function viewInvoices(token) {
   const r = rr[0];
   if (r.error) { $('#view').innerHTML = '<div class="card"><div class="empty"><p>' + esc(r.error) + '</p></div></div>'; return; }
   const items = r.items || [];
-  const reqs = (rr[1] && rr[1].items) || [];
+  const reqs = ((rr[1] && rr[1].items) || []).filter(x => x.by === 'ext');
 
   const addForm = S.me.role === 'sup' ?
     '<div class="card mb16"><div class="card-head"><h2>صدور پیش‌فاکتور جدید</h2></div><div class="card-body">' +
@@ -1647,7 +1972,9 @@ async function viewInvoices(token) {
     '<div class="field"><label for="invAmount">مبلغ (ریال) <span class="req">*</span></label><input id="invAmount" type="number" min="0" step="1000"></div>' +
     '<div class="field"><label for="invNote">توضیح</label><input id="invNote" placeholder="مثلاً پیش‌فاکتور آزمون رئومتری"></div>' +
     '<div class="field"><label>&nbsp;</label><button class="btn" type="submit" id="invAdd">' + ic('plus') + ' صدور</button></div>' +
-    '</form><div class="hint">برای درخواست‌های مشتری خارجی، هنگام ثبت درخواست هم می‌توان مبلغ پیش‌فاکتور را وارد کرد.</div></div></div>' : '';
+    '</form><div class="hint">طبق سناریو، پیش‌فاکتور فقط برای مشتریان خارج از سامانه صادر می‌شود و به‌صورت خودکار در بایگانی ذخیره می‌گردد.' +
+    (reqs.length ? '' : ' در حال حاضر درخواست خارجی ثبت‌نشده وجود ندارد؛ ابتدا از کارتابل «ثبت مشتری خارجی» را بزنید.') +
+    '</div></div></div>' : '';
 
   const rows = items.map(v =>
     '<tr><td class="id">#' + faNum(v.id) + '</td>' +
@@ -1783,17 +2110,22 @@ async function viewUsers(token) {
 function catalogRow(c) {
   return '<tr>' +
     '<td><input class="table-input cat-name" value="' + esc(c.n || '') + '" placeholder="نام آزمون"></td>' +
+    '<td><input class="table-input cat-sci" value="' + esc(c.sci || '') + '" placeholder="نام علمی"></td>' +
+    '<td><input class="table-input cat-abbr narrow" value="' + esc(c.abbr || '') + '" placeholder="RHEO"></td>' +
     '<td><input class="table-input cat-std" value="' + esc(c.std || '') + '" placeholder="ASTM…"></td>' +
     '<td><input class="table-input cat-unit narrow" value="' + esc(c.unit || '') + '" placeholder="MPa"></td>' +
     '<td><input class="table-input cat-params" value="' + esc((c.params || []).join('، ')) + '" placeholder="با ویرگول جدا کنید"></td>' +
     '<td><input class="table-input cat-env" value="' + esc(c.env || '') + '" placeholder="23±2°C"></td>' +
+    '<td><input class="table-input cat-unc narrow" value="' + esc(c.unc || '') + '" placeholder="±2%"></td>' +
+    '<td><input class="table-input cat-range" value="' + esc(c.range || '') + '" placeholder="5–80"></td>' +
+    '<td><input class="table-input cat-formula" value="' + esc(c.formula || '') + '" placeholder="mean / sum / max / min"></td>' +
     '<td><input class="table-input cat-cost narrow" type="number" min="0" step="1000" value="' + esc(c.cost || 0) + '"></td>' +
     '<td style="text-align:center"><input type="checkbox" class="cat-iso" ' + (c.iso ? 'checked' : '') + '></td>' +
     '<td><button class="btn sm danger" type="button" data-delrow>' + ic('trash') + '</button></td></tr>';
 }
 async function viewCatalog(token) {
   if (S.me.role !== 'sup') { toast('فقط سرپرست به تعریف آزمون‌ها دسترسی دارد.', 'err'); go('#/dashboard'); return; }
-  updateChrome('تعریف آزمون‌ها', 'کاتالوگ آزمون‌ها، استاندارد، واحد، پارامترها و هزینه');
+  updateChrome('تعریف آزمون‌ها', 'کاتالوگ آزمون‌ها، نام علمی، استاندارد، پارامترها، عدم قطعیت، محدوده پذیرش و هزینه');
   $('#view').innerHTML = '<div class="loading"><span class="spinner"></span> در حال بارگذاری…</div>';
   const r = await api('/api/catalog');
   if (!S.me || token !== S.navTok) return;
@@ -1803,9 +2135,9 @@ async function viewCatalog(token) {
     '<div class="page-title"><div><h1>تعریف آزمون‌ها</h1><p>این کاتالوگ در فرم ثبت درخواست و صفحه ثبت نتیجه استفاده می‌شود. تغییرات روی درخواست‌های قبلی اثر ندارد.</p></div>' +
     '<div class="btn-row"><button class="btn ghost" type="button" id="catAdd">' + ic('plus') + ' افزودن آزمون</button>' +
     '<button class="btn" type="button" id="catSave">' + ic('check') + ' ذخیره تغییرات</button></div></div>' +
-    '<div class="card"><div class="tw"><table class="tbl"><thead><tr><th>نام آزمون</th><th>استاندارد</th><th>واحد</th><th>پارامترها</th><th>شرایط محیطی</th><th>هزینه (ریال)</th><th>ISO 17025</th><th></th></tr></thead>' +
-    '<tbody id="catRows">' + (items.map(catalogRow).join('') || '<tr><td colspan="8"><div class="empty"><p>آزمونی تعریف نشده است. «افزودن آزمون» را بزنید.</p></div></td></tr>') + '</tbody></table></div>' +
-    '<div class="card-foot"><div class="hint">نام آزمون باید یکتا باشد. پارامترها را با ویرگول فارسی یا انگلیسی جدا کنید؛ اگر خالی باشد، نتیجه تک‌عددی ثبت می‌شود.</div></div></div>';
+    '<div class="card"><div class="tw"><table class="tbl nowrap-head"><thead><tr><th>نام آزمون</th><th>نام علمی</th><th>عنوان اختصاری</th><th>استاندارد</th><th>واحد</th><th>پارامترها</th><th>شرایط محیطی</th><th>عدم قطعیت</th><th>محدوده پذیرش</th><th>فرمول نتیجه</th><th>هزینه (ریال)</th><th>ISO 17025</th><th></th></tr></thead>' +
+    '<tbody id="catRows">' + (items.map(catalogRow).join('') || '<tr><td colspan="13"><div class="empty"><p>آزمونی تعریف نشده است. «افزودن آزمون» را بزنید.</p></div></td></tr>') + '</tbody></table></div>' +
+    '<div class="card-foot"><div class="hint">نام آزمون باید یکتا باشد. پارامترها را با ویرگول فارسی یا انگلیسی جدا کنید؛ اگر خالی باشد، نتیجه تک‌عددی ثبت می‌شود. فرمول می‌تواند mean / sum / max / min یا عبارتی از نام پارامترها باشد (مثلاً (F.T+S.T)/2).</div></div></div>';
 
   $('#catAdd').onclick = () => {
     const tbody = $('#catRows');
@@ -1827,10 +2159,15 @@ async function viewCatalog(token) {
       if (!n) { bad = true; return; }
       out.push({
         n: n,
+        sci: tr.querySelector('.cat-sci').value.trim(),
+        abbr: tr.querySelector('.cat-abbr').value.trim(),
         std: tr.querySelector('.cat-std').value.trim(),
         unit: tr.querySelector('.cat-unit').value.trim(),
         params: tr.querySelector('.cat-params').value.split(/[,،]/).map(x => x.trim()).filter(Boolean),
         env: tr.querySelector('.cat-env').value.trim(),
+        unc: tr.querySelector('.cat-unc').value.trim(),
+        range: tr.querySelector('.cat-range').value.trim(),
+        formula: tr.querySelector('.cat-formula').value.trim(),
         cost: Number(tr.querySelector('.cat-cost').value) || 0,
         iso: tr.querySelector('.cat-iso').checked
       });

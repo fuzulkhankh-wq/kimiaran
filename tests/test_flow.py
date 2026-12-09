@@ -15,6 +15,10 @@ import server  # noqa: E402
 
 class FlowTest(unittest.TestCase):
     def setUp(self):
+        # پایگاه‌داده تازه برای هر تست تا تست‌ها مستقل بمانند
+        if os.path.exists(server.DB_PATH):
+            os.remove(server.DB_PATH)
+        server.init()
         self.app = server.app
         self.app.config['TESTING'] = True
         self.admin = self.app.test_client()
@@ -167,10 +171,97 @@ class FlowTest(unittest.TestCase):
 
         # supervisor catalog edit
         r = self.admin.put('/api/catalog', json={'items': [
-            {'n': 'آزمون تست', 'std': 'ISO 1', 'unit': 'x', 'params': ['a', 'b'], 'env': '20C', 'cost': 1000, 'iso': True}]},
+            {'n': 'آزمون تست', 'std': 'ISO 1', 'unit': 'x', 'params': ['a', 'b'], 'env': '20C',
+             'cost': 1000, 'iso': True, 'sci': 'Sci name', 'abbr': 'TST', 'unc': '±1',
+             'range': '1–10', 'formula': '(a+b)/2'}]},
             headers=self.h(self.csrf))
         self.assertEqual(r.status_code, 200, r.get_json())
-        self.assertEqual(self.admin.get('/api/catalog').get_json()['items'][0]['n'], 'آزمون تست')
+        cat = self.admin.get('/api/catalog').get_json()['items'][0]
+        self.assertEqual(cat['n'], 'آزمون تست')
+        self.assertEqual(cat['abbr'], 'TST')
+        self.assertEqual(cat['formula'], '(a+b)/2')
+
+    def test_edit_result_and_repeat(self):
+        off, off_csrf = self.add_user('officer2', 'مسئول دو', 'off')
+        an, an_csrf = self.add_user('analyst2', 'کارشناس دو', 'an')
+        self.admin.post('/api/register', json={
+            'u': 'qc3', 'name': 'شرکت سوم', 'email': 'qc3@example.com', 'role': 'qc', 'p': 'Password123'})
+        cust = self.app.test_client()
+        cust_csrf = self.login(cust, 'qc3', 'Password123')
+
+        r = cust.post('/api/requests', json={
+            'st': 'sup', 'kind': 'مواد اولیه', 'material': 'رزین', 'batch': 'M-9',
+            'test': 'کشش', 'ns': '2', 'prio': 'عادی'}, headers=self.h(cust_csrf))
+        rid = r.get_json()['id']
+        # notification to supervisor and officer on creation
+        self.assertTrue(any('درخواست جدید #%d' % rid in (n['text'] or '')
+                            for n in self.admin.get('/api/notifications').get_json()['items']))
+
+        # supervisor edits full request while in sup
+        r = self.admin.put(f'/api/requests/{rid}', json={
+            'to': 'sup', 'fields': {'note': 'ویرایش سرپرست', 'cond': 'خشک', 'snote': 'بررسی شد'},
+            'note': 'ویرایش'}, headers=self.h(self.csrf))
+        self.assertEqual(r.status_code, 200, r.get_json())
+        d = self.admin.get(f'/api/requests/{rid}').get_json()['request']
+        self.assertEqual(d['st'], 'sup')
+        self.assertEqual(d['note'], 'ویرایش سرپرست')
+
+        # flow to supR with formula result
+        self.admin.put(f'/api/requests/{rid}', json={'to': 'off', 'fields': {}, 'note': 'ارجاع'},
+                       headers=self.h(self.csrf))
+        off.put(f'/api/requests/{rid}', json={'to': 'an', 'fields': {'analyst': 'کارشناس دو', 'delivery': 'تایید'},
+                                              'note': 'ارجاع'}, headers=self.h(off_csrf))
+        an.put(f'/api/requests/{rid}', json={'to': 'offR', 'fields': {'res': {
+            'final': 999, 'env': '23C', 'anote': 'یادداشت کارشناس',
+            'params': [{'n': 'T1', 'v': 10}, {'n': 'T2', 'v': 20}, {'n': 'T3', 'v': 60}]}},
+            'note': 'نتیجه'}, headers=self.h(an_csrf))
+        d = self.admin.get(f'/api/requests/{rid}').get_json()['request']
+        self.assertAlmostEqual(d['res']['final'], 30.0, places=3)
+        self.assertEqual(d['res']['anote'], 'یادداشت کارشناس')
+
+        # officer edits one parameter; final recalculated and anote kept
+        off.put(f'/api/requests/{rid}', json={'to': 'supR', 'fields': {'res': {
+            'final': 1, 'env': '24C', 'anote': 'اصلاح مسئول',
+            'params': [{'n': 'T1', 'v': 10}, {'n': 'T2', 'v': 20}, {'n': 'T3', 'v': 30}]}},
+            'note': 'تایید'}, headers=self.h(off_csrf))
+        d = self.admin.get(f'/api/requests/{rid}').get_json()['request']
+        self.assertEqual(d['st'], 'supR')
+        self.assertAlmostEqual(d['res']['final'], 20.0, places=3)
+        self.assertEqual(d['res']['anote'], 'اصلاح مسئول')
+
+        # supervisor edits one parameter at final approval
+        self.admin.put(f'/api/requests/{rid}', json={'to': 'cust', 'fields': {'res': {
+            'final': 1, 'env': '25C', 'anote': 'اصلاح سرپرست',
+            'params': [{'n': 'T1', 'v': 20}, {'n': 'T2', 'v': 20}, {'n': 'T3', 'v': 20}]}},
+            'note': 'تایید نهایی'}, headers=self.h(self.csrf))
+        d = cust.get(f'/api/requests/{rid}').get_json()['request']
+        self.assertEqual(d['st'], 'cust')
+        self.assertAlmostEqual(d['res']['final'], 20.0, places=3)
+        self.assertEqual(d['res']['anote'], 'اصلاح سرپرست')
+
+        # customer rejects -> repeat with urgent priority, back to supervisor
+        r = cust.put(f'/api/requests/{rid}', json={'to': 'sup', 'fields': {}, 'note': 'نتیجه اشتباه'},
+                     headers=self.h(cust_csrf))
+        self.assertEqual(r.status_code, 200, r.get_json())
+        d = cust.get(f'/api/requests/{rid}').get_json()['request']
+        self.assertEqual(d['st'], 'sup')
+        self.assertTrue(d.get('repeat'))
+        self.assertEqual(d['prio'], 'فوری')
+        self.assertIsNone(d.get('res'))
+        # repeat request appears first in supervisor inbox
+        first = self.admin.get('/api/requests?status=sup').get_json()['items'][0]
+        self.assertEqual(first['id'], rid)
+
+        # invoices: only external customers, archived automatically
+        r = self.admin.post('/api/requests', json={
+            'ext': 'مشتری خارجی', 'batch': 'EX-7', 'test': 'کشش', 'amount': '250000'},
+            headers=self.h(self.csrf))
+        ext_id = r.get_json()['id']
+        inv = [i for i in self.admin.get('/api/invoices').get_json()['items'] if i['request_id'] == ext_id]
+        self.assertTrue(inv and inv[0]['archived'])
+        r = self.admin.post('/api/invoices', json={'request_id': rid, 'amount': 1000},
+                            headers=self.h(self.csrf))
+        self.assertEqual(r.status_code, 400)
 
 
 if __name__ == '__main__':

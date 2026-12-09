@@ -268,6 +268,9 @@ table.tbl{width:100%;border-collapse:collapse;font-size:12.5px}
 .tbl .mini{font-size:11px;color:var(--mu)}
 .tbl .num{font-variant-numeric:tabular-nums;font-weight:600}
 .row-urgent td:first-child{box-shadow:inset 3px 0 0 var(--er)}
+.row-repeat td:first-child{box-shadow:inset 3px 0 0 var(--wn)}
+.nowrap-head th{white-space:nowrap}
+.readonly-box{border:1px dashed var(--ln);border-radius:10px;padding:9px 12px;font-size:12px;color:var(--mu);background:var(--ln2)}
 .pager{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 18px;border-top:1px solid var(--ln)}
 .pager .pages{display:flex;gap:4px;align-items:center}
 .pager a,.pager span{min-width:31px;height:31px;display:inline-flex;align-items:center;justify-content:center;
