@@ -1813,8 +1813,6 @@ def rq_new():
             tests = [tv]
     if not tests:
         return err('نام آزمون الزامی است')
-    if base == 'se' and st == 'sup' and not s(data.get('req_no'), 100).strip():
-        return err('شماره درخواست واحد مهندسی فروش الزامی است')
     ts = now()
     prefix = request_prefix(u) if base in CUST else 'EXT'
     sys_no = next_sys_no(prefix)

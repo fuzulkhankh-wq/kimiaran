@@ -392,6 +392,30 @@ class FlowTest(unittest.TestCase):
         # ۷) جستجوی سراسری نام آزمون جدید
         self.assertEqual(cust.get('/api/requests?q=آزمون جدید مدیر').get_json()['total'], 1)
 
+    def test_se_customer_gets_automatic_number_without_manual_req_no(self):
+        # مشتری مهندسی فروش نباید برای ثبت درخواست، شماره درخواست دستی وارد کند
+        r = self.admin.post('/api/register', json={
+            'u': 'se_cust', 'name': 'شرکت مهندسی فروش', 'email': 'se@example.com',
+            'unit': 'se', 'p': 'Password123'})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        c = self.app.test_client()
+        csrf = self.login(c, 'se_cust', 'Password123')
+        r = c.post('/api/requests', json={
+            'st': 'sup', 'batch': 'SE-1', 'tests': ['کشش'], 'prio': 'عادی'},
+            headers=self.h(csrf))
+        self.assertEqual(r.status_code, 200, r.get_json())
+        rid = r.get_json()['id']
+        d = c.get(f'/api/requests/{rid}').get_json()['request']
+        self.assertEqual(d['req_no'], '')
+        self.assertRegex(d['sys_no'], r'^SE-\d{4}-0001$')
+        self.assertEqual(d['unit'], 'مهندسی فروش')
+        # همان شماره در فهرست درخواست‌های مشتری و کارتابل سرپرست دیده می‌شود
+        mine = [x for x in c.get('/api/requests?per=100').get_json()['items'] if x['id'] == rid][0]
+        inbox = [x for x in self.admin.get('/api/requests?status=sup&per=100').get_json()['items']
+                 if x['id'] == rid][0]
+        self.assertEqual(mine['sys_no'], d['sys_no'])
+        self.assertEqual(inbox['sys_no'], d['sys_no'])
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

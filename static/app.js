@@ -1192,7 +1192,7 @@ async function viewList(token, mode, q) {
 
   const staff = can('request.view_all');
   S.rawMap = {};
-  const emptyRow = '<tr><td colspan="' + (mode === 'results' ? 11 : (staff ? 10 : 9)) + '"><div class="empty"><div class="big">' + ic('search') + '</div><p>موردی با این مشخصات پیدا نشد.</p></div></td></tr>';
+  const emptyRow = '<tr><td colspan="' + (mode === 'results' ? 11 : (staff ? 11 : 10)) + '"><div class="empty"><div class="big">' + ic('search') + '</div><p>موردی با این مشخصات پیدا نشد.</p></div></td></tr>';
   const costCell = r => staff ? '<td class="nowrap mini">' + (r.testCost ? money(r.testCost) : '<span class="muted">—</span>') + '</td>' : '';
   const rawBtn = (r, txt) => '<button type="button" class="linkish rawbtn" data-raw="' + r.id + '" title="مشاهده داده خام">' + txt + '</button>';
 
@@ -1228,8 +1228,8 @@ async function viewList(token, mode, q) {
   const rows = items.map(r => {
     if (mode === 'results') return resultRows(r);
     return '<tr class="' + (r.prio === 'فوری' && r.st !== 'done' ? 'row-urgent' : '') + (r.repeat ? ' row-repeat' : '') + '">' +
-      '<td><a class="id" href="#/requests/' + r.id + '">#' + faNum(r.id) + '</a>' + (r.repeat ? '<div><span class="pill red plain tiny">تکرار</span></div>' : '') +
-        (sysNoOf(r) ? '<div class="mini muted mono">' + esc(sysNoOf(r)) + '</div>' : '') + '</td>' +
+      '<td><a class="id" href="#/requests/' + r.id + '">#' + faNum(r.id) + '</a>' + (r.repeat ? '<div><span class="pill red plain tiny">تکرار</span></div>' : '') + '</td>' +
+      '<td class="nowrap mono">' + (sysNoOf(r) ? esc(sysNoOf(r)) : '<span class="muted">—</span>') + '</td>' +
       '<td class="who"><b>' + esc(r.customer || r.byName || '—') + '</b><span>' + esc(r.unit || ROLE_SHORT[r.by] || r.by || '') + '</span></td>' +
       '<td class="wrap">' + esc(r.batch_full || r.batch || '—') + '</td>' +
       '<td class="wrap">' + esc(r.test || '—') + '</td>' +
@@ -1278,7 +1278,7 @@ async function viewList(token, mode, q) {
     '<div class="tw"><table class="tbl"><thead><tr>' +
     (mode === 'results'
       ? '<th>شماره</th><th>مشتری</th><th>بچ</th><th>آزمون</th><th>پارامتر</th><th>نتیجه</th><th>واحد</th><th>عدم قطعیت</th><th>تاریخ پایان پروژه</th><th>تاریخ نتیجه</th><th></th>'
-      : '<th>شماره</th><th>مشتری</th><th>بچ</th><th>آزمون</th><th>وضعیت</th><th>اولویت</th><th>کارشناس</th>' +
+      : '<th>شماره</th><th>شماره درخواست سامانه</th><th>مشتری</th><th>بچ</th><th>آزمون</th><th>وضعیت</th><th>اولویت</th><th>کارشناس</th>' +
         (staff ? '<th>هزینه آزمون</th>' : '') + '<th>آخرین تغییر</th><th></th>') +
     '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
     pager + '</div>';
@@ -1398,13 +1398,19 @@ async function viewEditor(token, id) {
       '<div class="hint">هر تعداد آزمون را می‌توانید انتخاب کنید؛ هر انتخاب در کارتابل ارجاع‌شونده یک ردیف جداگانه خواهد داشت.</div></div>'
     : '<div class="field span2"><label for="f_test">نام آزمون <span class="req">*</span></label><select id="f_test">' +
       optionList(names, r.test, 'انتخاب آزمون…') + '</select><div class="test-info mt8" id="testInfo">' + testInfoHTML(r.test) + '</div></div>';
-  const autoNote = (!id && isCust())
-    ? (() => {
-        const pr = String(S.me.unit || baseOfRole(S.me.role) || 'REQ').replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 8) || 'REQ';
-        return '<div class="note mb12"><b>مشتری:</b> ' + esc(S.me.name) + ' <span class="muted">·</span> <b>واحد سازمانی:</b> ' +
-          esc(S.me.unitName || roleName(S.me.role)) + ' <span class="muted">·</span> <b>شماره درخواست:</b> خودکار با الگوی ' +
-          '<span class="mono">' + esc(pr) + '-سال-۰۰۰۱</span></div>';
-      })()
+  // نام مشتری، واحد سازمانی و شماره درخواست سامانه برای مشتری خواندنی و خودکار هستند
+  const sysPrefix = String(S.me.unit || baseOfRole(S.me.role) || 'REQ')
+    .replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 8) || 'REQ';
+  const sysField = id
+    ? (sysNoOf(r) || '—')
+    : ('خودکار پس از ارسال — الگو: ' + sysPrefix + '-سال-0001');
+  const autoFields = isCust()
+    ? '<div class="field"><label>نام مشتری / شرکت</label><div class="readonly-box">' +
+        esc(r.customer || S.me.name || '—') + '</div></div>' +
+      '<div class="field"><label>واحد سازمانی</label><div class="readonly-box">' +
+        esc(r.unit || S.me.unitName || roleName(S.me.role) || '—') + '</div></div>' +
+      '<div class="field"><label>شماره درخواست سامانه</label><div class="readonly-box mono">' +
+        esc(sysField) + '</div></div>'
     : '';
 
   $('#view').innerHTML =
@@ -1412,20 +1418,20 @@ async function viewEditor(token, id) {
     '<h1>' + title + '</h1>' +
     '<p>فیلدهای ستاره‌دار الزامی هستند.' + (supEdit ? ' ویرایش سرپرست تا قبل از ارجاع به مسئول آزمون مجاز است.' : ' پس از ارسال، درخواست در کارتابل سرپرست قرار می‌گیرد.') + '</p></div></div>' +
     '<form class="card" id="reqForm"><div class="card-body">' +
-    autoNote +
     '<div class="section-title">' + ic('flask') + ' اطلاعات نمونه' + (id ? ' — ' + esc(ROLE_SHORT[authorRole] || '') : '') + '</div>' +
     (isQC ? '<div class="row mb12"><div class="kind-switch" id="kindSwitch">' +
       ['محصولات', 'مواد اولیه'].map(k => '<button type="button" data-kind="' + k + '" class="' + (kind === k ? 'on' : '') + '">' + k + '</button>').join('') +
       '</div><span class="hint">نوع نمونه (جدول و فیلدهای اختصاصی هر انتخاب). مجموعه فیلدهای این باکس در مراحل بعد به‌عنوان «بچ نامبر» خوانده می‌شود.</span><input type="hidden" id="f_kind" value="' + esc(kind) + '"></div>' : '') +
     '<div class="form-grid">' +
+    autoFields +
     (isQC ? '<div id="qcProd" class="form-grid" style="grid-column:1/-1;display:' + (prod ? 'grid' : 'none') + '">' +
       selectField('f_salon', 'سالن تولید', salons, r.salon, 'انتخاب سالن…') +
       selectField('f_grade', 'گرید', grades, r.grade, 'انتخاب گرید…') +
       inputField('f_nb', 'تعداد بچ', r.nb, 'number', 'min="0"') + '</div>' : '') +
     (isQC ? '<div id="qcMat" class="form-grid" style="grid-column:1/-1;display:' + (prod ? 'none' : 'grid') + '">' +
       selectField('f_material', 'نام ماده اولیه', materials, r.material, 'انتخاب ماده اولیه…') + '</div>' : '') +
-    ((isSE || (supEdit && isExt)) ? inputField('f_customer', 'نام مشتری / شرکت', r.customer, 'text', 'list="dl_customer"', true) : '') +
-    (isSE ? inputField('f_req_no', 'شماره درخواست واحد', r.req_no, 'text', 'list="dl_reqno"', !isExt) : '') +
+    ((supEdit && isExt) ? inputField('f_customer', 'نام مشتری / شرکت', r.customer, 'text', 'list="dl_customer"', true) : '') +
+    (supEdit && isSE ? inputField('f_req_no', 'شماره درخواست داخلی واحد (اختیاری)', r.req_no, 'text', 'list="dl_reqno"') : '') +
     inputField('f_batch', 'بچ نامبر', r.batch, 'text', 'list="dl_batch"', true) +
     (isQC ? inputField('f_ns', 'تعداد نمونه', r.ns, 'number', 'min="1"') : '') +
     testField +
@@ -1542,11 +1548,6 @@ async function viewEditor(token, id) {
       if (!data.batch) { toast('بچ نامبر را وارد کنید.', 'err'); $('#f_batch').focus(); return; }
       if (!testVals.length) { toast('حداقل یک آزمون انتخاب کنید.', 'err'); if ($('#f_tests')) $('#f_tests').querySelector('[data-ms-btn]').focus(); else $('#f_test').focus(); return; }
       const target = btn.dataset.target;
-      if (isSE && !isExt && target !== 'draft' && !data.req_no) {
-        toast('شماره درخواست واحد مهندسی فروش الزامی است.', 'err');
-        if ($('#f_req_no')) $('#f_req_no').focus();
-        return;
-      }
       $$('[data-target]').forEach(b => b.disabled = true);
       try {
         let res;
