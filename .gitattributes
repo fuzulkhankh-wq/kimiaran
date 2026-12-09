@@ -1,0 +1,4 @@
+# خط پایان مناسب هر سیستم‌عامل برای فایل‌های اجرایی
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.sh text eol=lf
