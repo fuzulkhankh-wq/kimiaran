@@ -392,6 +392,23 @@ class FlowTest(unittest.TestCase):
         # ۷) جستجوی سراسری نام آزمون جدید
         self.assertEqual(cust.get('/api/requests?q=آزمون جدید مدیر').get_json()['total'], 1)
 
+        # ۸) جستجو/فیلتر بر اساس نام مشتری و واحد سازمانی مشتری (کارتابل ارجاع‌شونده)
+        self.assertTrue(all(x['unit_key'] == 'lab2' for x in rows))
+        self.assertEqual(
+            self.admin.get('/api/requests?customer=آزمایشگاه دوم&per=100').get_json()['total'], 4)
+        self.assertEqual(
+            self.admin.get('/api/requests?customer=LAB2CUST&per=100').get_json()['total'], 0)
+        self.assertEqual(
+            cust.get('/api/requests?customer=شرکت آزمایشگاه&per=100').get_json()['total'], 4)
+        self.assertEqual(
+            cust.get('/api/requests?customer=نام نادرست&per=100').get_json()['total'], 0)
+        self.assertEqual(
+            self.admin.get('/api/requests?unit=lab2&per=100').get_json()['total'], 4)
+        self.assertEqual(
+            self.admin.get('/api/requests?unit=qc&per=100').get_json()['total'], 0)
+        self.assertEqual(
+            self.admin.get('/api/requests?unit=qc,lab2&per=100').get_json()['total'], 4)
+
     def test_se_customer_gets_automatic_number_without_manual_req_no(self):
         # مشتری مهندسی فروش نباید برای ثبت درخواست، شماره درخواست دستی وارد کند
         r = self.admin.post('/api/register', json={

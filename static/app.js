@@ -1158,7 +1158,7 @@ function listUrl(base, params) {
 async function viewList(token, mode, q) {
   const base = mode === 'search' ? '/search' : mode === 'results' ? '/results' : '/requests';
   const params = {};
-  ['q', 'status', 'test', 'priority', 'from', 'to', 'analyst', 'per'].forEach(k => { if (q.get(k)) params[k] = q.get(k); });
+  ['q', 'status', 'test', 'priority', 'from', 'to', 'analyst', 'per', 'customer', 'unit'].forEach(k => { if (q.get(k)) params[k] = q.get(k); });
   if (mode === 'results') params.has_result = '1';
   if (q.get('page')) params.page = q.get('page');
   const titles = mode === 'search' ? ['جستجوی سراسری', 'جستجو در شماره، مشتری، بچ، آزمون، توضیحات، نتایج و گفتگوها']
@@ -1183,10 +1183,13 @@ async function viewList(token, mode, q) {
   const filterTest = params.test || '';
   const filterPrio = params.priority || '';
   const filterAnalyst = params.analyst || '';
+  const filterCustomer = params.customer || '';
+  const filterUnit = params.unit || '';
   const statusItems = Object.keys(STATUS).map(k => ({ v: k, t: STATUS[k].t }));
   const testItems = S.cat.map(c => c.n);
   const prioItems = PRIORITIES;
   const analystItems = S.analysts.map(a => ({ v: a.u, t: a.name }));
+  const unitItems = (S.units || []).map(u => ({ v: u.key, t: u.name }));
   const exportParams = Object.assign({}, apiParams); delete exportParams.page;
   const exportQs = qs(exportParams);
 
@@ -1260,9 +1263,11 @@ async function viewList(token, mode, q) {
     '</div></div>' +
     '<form class="search-hero" id="filterForm">' +
     '<div class="search-line"><div class="quick-input"><span class="ic-wrap">' + ic('search') + '</span>' +
-    '<input name="q" value="' + esc(params.q || '') + '" placeholder="بچ، آزمون، مشتری، شماره درخواست، متن نتیجه یا گفتگو…" aria-label="عبارت جستجو"></div>' +
+    '<input name="q" value="' + esc(params.q || '') + '" placeholder="بچ، آزمون، نام مشتری، واحد سازمانی، شماره درخواست، متن نتیجه یا گفتگو…" aria-label="عبارت جستجو"></div>' +
     '<button class="btn" type="submit">' + ic('search') + ' جستجو</button></div>' +
     '<div class="filters mt12">' +
+    '<div class="field"><label>نام مشتری / شخص</label><input type="text" name="customer" value="' + esc(filterCustomer) + '" placeholder="بخشی از نام مشتری" autocomplete="off"></div>' +
+    (isStaff() || can('request.view_all') ? '<div class="field"><label>واحد سازمانی مشتری</label>' + multiSelectHTML('fltUnit', unitItems, filterUnit, 'همه واحدها', { name: 'unit' }) + '</div>' : '') +
     '<div class="field"><label>وضعیت</label>' + multiSelectHTML('fltStatus', statusItems, filterStatus, 'همه وضعیت‌ها', { name: 'status' }) + '</div>' +
     '<div class="field"><label>آزمون</label>' + multiSelectHTML('fltTest', testItems, filterTest, 'همه آزمون‌ها', { name: 'test' }) + '</div>' +
     '<div class="field"><label>اولویت</label>' + multiSelectHTML('fltPrio', prioItems, filterPrio, 'همه اولویت‌ها', { name: 'priority' }) + '</div>' +
@@ -1288,7 +1293,7 @@ async function viewList(token, mode, q) {
     e.preventDefault();
     const fd = new FormData(e.target);
     const np = {};
-    ['q', 'status', 'test', 'priority', 'analyst', 'per'].forEach(k => {
+    ['q', 'status', 'test', 'priority', 'analyst', 'per', 'customer', 'unit'].forEach(k => {
       const v = String(fd.get(k) || '').trim();
       if (v) np[k] = v;
     });

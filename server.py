@@ -297,7 +297,7 @@ def init():
         'batch': 'text', 'test': 'text', 'customer_name': 'text', 'analyst': 'text',
         'analyst_user': 'text', 'prio': 'text', 'has_result': 'integer default 0',
         'result_final': 'real', 'result_date': 'text', 'created_at': 'text', 'updated_at': 'text',
-        'req_no': 'text',
+        'req_no': 'text', 'unit_key': 'text',
     }
     for k, typ in req_add.items():
         if k not in req_cols:
@@ -306,6 +306,7 @@ def init():
     if 'archived' not in inv_cols:
         con.execute('alter table invoices add column archived text')
     con.execute('create index if not exists ix_req_reqno on requests(req_no)')
+    con.execute('create index if not exists ix_req_unit on requests(unit_key)')
     user_cols = {r[1] for r in con.execute('PRAGMA table_info(users)').fetchall()}
     for k, typ in {'active': 'integer default 1', 'created_at': 'text',
                    'perms': "text default '{}'", 'unit': "text default ''"}.items():
@@ -320,6 +321,30 @@ def init():
     for unit in DEFAULT_UNITS:
         con.execute("update users set unit=? where (unit is null or unit='') and role=?",
                     (unit['key'], unit['key']))
+
+    # پر کردن کلید واحد درخواست‌های قدیمی (برای جستجو/فیلتر بر اساس واحد مشتری)
+    try:
+        urow = con.execute("select v from kv where k='units'").fetchone()
+        known_units = json.loads(urow['v']) if urow else []
+    except Exception:
+        known_units = []
+    if not known_units:
+        known_units = [dict(x) for x in DEFAULT_UNITS]
+    by_name = {}
+    for un in known_units:
+        if un.get('key'):
+            by_name[un['key']] = un['key']
+            if un.get('name'):
+                by_name[un['name']] = un['key']
+    for row in con.execute(
+            "select id,data from requests where unit_key is null or unit_key=''").fetchall():
+        try:
+            d = json.loads(row['data'] or '{}')
+        except Exception:
+            d = {}
+        uk = s(d.get('unit_key'), 64).strip() or by_name.get(s(d.get('unit'), 200).strip(), '')
+        if uk:
+            con.execute('update requests set unit_key=? where id=?', (uk, row['id']))
 
     # نقش‌های پیش‌فرض (در پایگاه‌داده‌های قدیمی فقط نقش‌های جدید اضافه می‌شوند)
     for key, name, base in DEFAULT_ROLES:
@@ -720,6 +745,17 @@ def unit_row(key):
 def unit_name(key):
     r = unit_row(key)
     return (r.get('name') if r else '') or ''
+
+
+def unit_key_by_name(name):
+    """کلید واحد از روی نام نمایشی یا خود کلید (برای رکوردهای قدیمی)."""
+    name = s(name, 200).strip()
+    if not name:
+        return ''
+    for x in units_list():
+        if name in (x.get('name'), x.get('key')):
+            return x.get('key') or ''
+    return ''
 
 
 def unit_key_of(u):
@@ -1625,6 +1661,8 @@ def item(r):
     d['analyst'] = r['analyst'] or d.get('analyst') or ''
     d['analyst_user'] = r['analyst_user'] or d.get('analyst_user') or ''
     d['req_no'] = (r['req_no'] if 'req_no' in r.keys() else '') or d.get('req_no') or ''
+    d['unit_key'] = ((r['unit_key'] if 'unit_key' in r.keys() else '') or d.get('unit_key')
+                     or unit_key_by_name(d.get('unit')))
     d['customer'] = r['customer_name'] or d.get('customer') or d.get('byName') or ''
     d['has_result'] = bool(r['has_result'])
     d['created_at'] = r['created_at']
@@ -1682,6 +1720,18 @@ def build_filters(u, args):
         pp += [internal, lp]
         where.append('(' + sub + ')')
         ps += pp
+    customer = s(args.get('customer'), 200).strip()
+    if customer:
+        lp = like_param(customer)
+        where.append("(customer_name LIKE ? ESCAPE '\\' OR data LIKE ? ESCAPE '\\')")
+        ps += [lp, lp]
+    unit = s(args.get('unit'), 500).strip()
+    if unit:
+        vals = [s(x, 64).strip() for x in unit.split(',')]
+        vals = [x for x in vals if x]
+        if vals:
+            where.append('unit_key IN (' + ','.join('?' * len(vals)) + ')')
+            ps += vals
     status = s(args.get('status'), 200).strip()
     if status:
         sts = [x for x in status.split(',') if x in STN]
@@ -1829,10 +1879,11 @@ def rq_new():
         dd['log'] = [f'{ts} — ثبت درخواست ({role_name(role)}: {u["name"]})']
         cur = db().execute(
             '''insert into requests(by,st,data,batch,test,customer_name,analyst,analyst_user,prio,
-               req_no,has_result,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?,0,?,?)''',
+               req_no,has_result,created_at,updated_at,unit_key) values(?,?,?,?,?,?,?,?,?,?,0,?,?,?)''',
             (by, st, json.dumps(dd, ensure_ascii=False), dd.get('batch'), dd.get('test'),
              dd.get('customer') or dd.get('byName'), '', '', dd.get('prio', 'عادی'),
-             s(dd.get('req_no'), 100), ts, ts))
+             s(dd.get('req_no'), 100), ts, ts,
+             s(dd.get('unit_key'), 64) or unit_key_by_name(dd.get('unit'))))
         rid = cur.lastrowid
         ids.append(rid)
         add_event(rid, u['u'], role, 'ثبت درخواست', f'وضعیت: {STN[st]}')
@@ -2045,12 +2096,14 @@ def rq_update(i):
     au = x.get('analyst_user') or ''
     res = x.get('res') or {}
     db().execute('''update requests set st=?,data=?,batch=?,test=?,customer_name=?,analyst=?,
-                    analyst_user=?,prio=?,req_no=?,has_result=?,result_final=?,result_date=?,updated_at=? where id=?''',
+                    analyst_user=?,prio=?,req_no=?,has_result=?,result_final=?,result_date=?,updated_at=?,
+                    unit_key=? where id=?''',
                  (to, json.dumps(x, ensure_ascii=False), s(x.get('batch'), 200), s(x.get('test'), 200),
                   s(customer, 200), s(analyst, 200), s(au, 64),
                   x.get('prio') if x.get('prio') in PRIORITIES else 'عادی',
                   s(x.get('req_no'), 100),
-                  1 if res else 0, res.get('final'), res.get('date'), ts, i))
+                  1 if res else 0, res.get('final'), res.get('date'), ts,
+                  s(x.get('unit_key'), 64) or unit_key_by_name(x.get('unit')), i))
     add_event(i, u['u'], u['role'], action, note or ('وضعیت جدید: ' + STN[to]))
     db().commit()
 
