@@ -33,8 +33,23 @@ const toastBox = document.getElementById('toast');
 const S = {
   me: null, csrf: '', cat: [], users: [], analysts: [], notifs: [], unread: 0,
   stats: null, active: '', navTok: 0, jump: '', poll: null,
+  roles: {}, roleLabels: {}, permMeta: null, roleList: [],
   opts: { salons: [], grades: [], materials: [] }, suggest: {}, rawMap: {}
 };
+const can = p => !!(S.me && S.me.perms && S.me.perms[p]);
+const canAny = list => list.some(can);
+const myBase = () => (S.me && (S.me.base || S.me.role)) || '';
+function applyMe(r) {
+  if (r && r.user) S.me = r.user;
+  if (r) {
+    S.csrf = r.csrf || S.csrf || '';
+    if (r.roles) S.roles = r.roles;
+    if (r.roleLabels) S.roleLabels = r.roleLabels;
+  }
+  if (S.roles && Object.keys(S.roles).length) {
+    Object.keys(S.roles).forEach(k => { ROLE_LABEL[k] = S.roles[k].name; if (!ROLE_SHORT[k]) ROLE_SHORT[k] = S.roles[k].name; });
+  }
+}
 
 /* --------------------------------------------------------------------------
    آیکن‌ها
@@ -371,9 +386,10 @@ function fileSize(b) {
   if (b < 1048576) return faNum(Math.round(b / 1024)) + ' کیلوبایت';
   return faNum((b / 1048576).toFixed(1)) + ' مگابایت';
 }
-const roleName = r => ROLE_SHORT[r] || r || '';
-const isCust = () => S.me && CUST_ROLES.indexOf(S.me.role) >= 0;
-const isStaff = () => S.me && ['sup', 'off', 'an'].indexOf(S.me.role) >= 0;
+const roleName = r => (S.roles && S.roles[r] && S.roles[r].name) || ROLE_SHORT[r] || r || '';
+const baseOfRole = r => (S.roles && S.roles[r] && S.roles[r].base) || r || '';
+const isCust = () => S.me && CUST_ROLES.indexOf(myBase()) >= 0;
+const isStaff = () => S.me && ['sup', 'off', 'an'].indexOf(myBase()) >= 0;
 function statusInfo(st) { return STATUS[st] || { t: st || '—', c: 'gray', step: 0 }; }
 function statusPill(st) {
   const i = statusInfo(st);
@@ -469,11 +485,11 @@ function openRawData(r) {
   openDialog('داده خام آزمون #' + faNum(r.id), body);
 }
 function needsMe(r) {
-  const role = S.me && S.me.role;
-  if (role === 'sup') return r.st === 'sup' || r.st === 'supR';
+  const role = myBase();
+  if (role === 'sup' || role === 'adm') return r.st === 'sup' || r.st === 'supR';
   if (role === 'off') return r.st === 'off' || r.st === 'offR';
   if (role === 'an') return r.st === 'an';
-  if (role === 'cust' || (S.me && CUST_ROLES.indexOf(role) >= 0)) return r.st === 'cust' || r.st === 'draft';
+  if (role === 'cust' || CUST_ROLES.indexOf(role) >= 0) return r.st === 'cust' || r.st === 'draft';
   return false;
 }
 function initials(name) {
@@ -658,6 +674,7 @@ function renderAuth() {
         const r = await api('/api/login', { method: 'POST', body: { u: val('#a_u'), p: val('#a_p') } });
         if (r.error) return authAlert(r.error, 'err');
         S.me = r.user; S.csrf = r.csrf || '';
+        applyMe(r);
         if (S.me.must_change) { renderForce(); return; }
         await enterApp();
         return;
@@ -728,8 +745,8 @@ async function enterApp() {
 async function loadCommon() {
   const jobs = [api('/api/catalog'), api('/api/notifications'), api('/api/stats'), api('/api/suggestions')];
   const idx = { cat: 0, notif: 1, stats: 2, sug: 3 };
-  if (S.me.role === 'sup') { idx.users = jobs.length; jobs.push(api('/api/users')); }
-  if (S.me.role === 'sup' || S.me.role === 'off') { idx.analysts = jobs.length; jobs.push(api('/api/analysts')); }
+  if (can('users.manage')) { idx.users = jobs.length; jobs.push(api('/api/users')); }
+  if (canAny(['workflow.assign', 'workflow.refer', 'users.manage'])) { idx.analysts = jobs.length; jobs.push(api('/api/analysts')); }
   const r = await Promise.all(jobs);
   if (r[idx.cat] && Array.isArray(r[idx.cat].items)) {
     S.cat = r[idx.cat].items;
@@ -782,16 +799,20 @@ function onVisible() { if (!document.hidden && S.me) refreshNotifs(); }
    -------------------------------------------------------------------------- */
 const NAV_MAIN = [
   { key: 'dashboard', label: 'داشبورد', icon: 'home', href: '#/dashboard' },
-  { key: 'new', label: 'درخواست جدید', icon: 'plus', href: '#/requests/new', roles: CUST_ROLES },
-  { key: 'requests', label: 'کارتابل و درخواست‌ها', icon: 'list', href: '#/requests', badge: 'requests' },
-  { key: 'search', label: 'جستجوی سراسری', icon: 'search', href: '#/search' },
-  { key: 'results', label: 'نتایج و بایگانی', icon: 'flask', href: '#/results' },
-  { key: 'invoices', label: 'صورت‌حساب‌ها', icon: 'wallet', href: '#/invoices', roles: ['sup'].concat(CUST_ROLES) },
+  { key: 'new', label: 'درخواست جدید', icon: 'plus', href: '#/requests/new', perm: 'request.create' },
+  { key: 'requests', label: 'کارتابل و درخواست‌ها', icon: 'list', href: '#/requests', badge: 'requests',
+    permAny: ['request.view_all', 'request.view_own', 'request.view_assigned'] },
+  { key: 'search', label: 'جستجوی سراسری', icon: 'search', href: '#/search',
+    permAny: ['request.view_all', 'request.view_own', 'request.view_assigned'] },
+  { key: 'results', label: 'نتایج و بایگانی', icon: 'flask', href: '#/results',
+    permAny: ['request.view_all', 'request.view_own', 'request.view_assigned'] },
+  { key: 'invoices', label: 'صورت‌حساب‌ها', icon: 'wallet', href: '#/invoices', perm: 'invoices.view' },
   { key: 'notifications', label: 'اعلان‌ها', icon: 'bell', href: '#/notifications', badge: 'notifs' }
 ];
 const NAV_ADMIN = [
-  { key: 'users', label: 'مدیریت کاربران', icon: 'users', href: '#/admin/users', roles: ['sup'] },
-  { key: 'catalog', label: 'تعریف آزمون‌ها', icon: 'flask', href: '#/admin/catalog', roles: ['sup'] }
+  { key: 'users', label: 'مدیریت کاربران', icon: 'users', href: '#/admin/users', perm: 'users.manage' },
+  { key: 'roles', label: 'نقش‌ها و دسترسی‌ها', icon: 'shield', href: '#/admin/roles', perm: 'roles.manage' },
+  { key: 'catalog', label: 'تعریف آزمون‌ها', icon: 'flask', href: '#/admin/catalog', perm: 'catalog.manage' }
 ];
 const NAV_ACCOUNT = [
   { key: 'profile', label: 'حساب کاربری', icon: 'user', href: '#/profile' }
@@ -806,7 +827,7 @@ function renderShell() {
     '<a class="brand" href="#/dashboard"><img src="/logo.svg" alt=""><div><b>کیمیاآران</b><span>سامانه ثبت و پیگیری آزمون</span></div></a>' +
     '<nav class="nav" id="nav" aria-label="منوی اصلی"></nav>' +
     '<div class="side-foot"><span class="avatar">' + esc(initials(u.name)) + '</span>' +
-    '<div class="side-user"><b>' + esc(u.name) + '</b><span>' + esc(ROLE_SHORT[u.role]) + ' · ' + esc(u.u) + '</span></div>' +
+    '<div class="side-user"><b>' + esc(u.name) + '</b><span>' + esc(roleName(u.role)) + ' · ' + esc(u.u) + '</span></div>' +
     '<button class="icon-btn" id="sideOut" title="خروج از حساب" aria-label="خروج">' + ic('logout') + '</button></div>' +
     '</aside>' +
     '<div class="main">' +
@@ -817,14 +838,14 @@ function renderShell() {
     '<input id="quickInput" type="search" placeholder="جستجوی سریع: بچ، آزمون، مشتری…" aria-label="جستجوی سریع"></form>' +
     '<a class="icon-btn bell" href="#/notifications" aria-label="اعلان‌ها" title="اعلان‌ها">' + ic('bell') + '<span class="dot" id="bellDot"></span></a>' +
     '<a class="user-chip" href="#/profile"><span class="avatar">' + esc(initials(u.name)) + '</span>' +
-    '<span><span class="un">' + esc(u.name) + '</span><span class="ur">' + esc(ROLE_SHORT[u.role]) + '</span></span></a>' +
+    '<span><span class="un">' + esc(u.name) + '</span><span class="ur">' + esc(roleName(u.role)) + '</span></span></a>' +
     '</header>' +
     '<main class="view" id="view"></main>' +
     '</div></div>';
 
   const nav = $('#nav');
   const group = (label, items) => {
-    const visible = items.filter(x => !x.roles || x.roles.indexOf(u.role) >= 0);
+    const visible = items.filter(x => (!x.perm || can(x.perm)) && (!x.permAny || canAny(x.permAny)));
     if (!visible.length) return '';
     return '<div class="nav-label">' + label + '</div>' + visible.map(item => {
       let badge = '';
@@ -896,6 +917,7 @@ async function route() {
     else if (p0 === 'notifications') { active = 'notifications'; await viewNotifications(token); }
     else if (p0 === 'invoices') { active = 'invoices'; await viewInvoices(token); }
     else if (p0 === 'admin' && parts[1] === 'users') { active = 'users'; await viewUsers(token); }
+    else if (p0 === 'admin' && parts[1] === 'roles') { active = 'roles'; await viewRoles(token); }
     else if (p0 === 'admin' && parts[1] === 'catalog') { active = 'catalog'; await viewCatalog(token); }
     else if (p0 === 'profile') { active = 'profile'; await viewProfile(token); }
     else { active = 'dashboard'; go('#/dashboard'); return; }
@@ -929,21 +951,32 @@ function statCard(opts) {
     '<div class="hint">' + esc(opts.hint || '') + '</div></a>';
 }
 function awaitingHref() {
-  const role = S.me.role;
-  if (role === 'sup') return '#/requests?status=sup,supR';
+  const role = myBase();
+  if (role === 'sup' || role === 'adm') return '#/requests?status=sup,supR';
   if (role === 'off') return '#/requests?status=off,offR';
   if (role === 'an') return '#/requests?status=an';
   return '#/requests?status=cust,draft';
 }
 function quickLinks() {
-  const role = S.me.role;
+  const role = myBase();
+  const resultLink = { href: '#/results', icon: 'archive', t: 'نتایج و بایگانی', s: 'جستجو و خروجی' };
+  if (role === 'adm') {
+    const out = [];
+    if (can('users.manage')) out.push({ href: '#/admin/users', icon: 'users', t: 'مدیریت کاربران', s: 'ایجاد حساب و دسترسی افراد' });
+    if (can('roles.manage')) out.push({ href: '#/admin/roles', icon: 'shield', t: 'نقش‌ها و دسترسی‌ها', s: 'تعریف نقش سفارشی' });
+    out.push({ href: '#/requests?status=sup,supR', icon: 'clock', t: 'کارتابل تایید', s: 'درخواست‌های منتظر بررسی' });
+    out.push(resultLink);
+    return out;
+  }
   if (role === 'sup') {
-    return [
+    const out = [
       { href: '#/requests?status=sup,supR', icon: 'clock', t: 'کارتابل تایید', s: 'درخواست‌های منتظر بررسی' },
       { href: '#/requests?status=off,offR', icon: 'activity', t: 'در جریان', s: 'در دست مسئول آزمون و کارشناس' },
-      { href: '#/results', icon: 'archive', t: 'نتایج و بایگانی', s: 'جستجو و خروجی اکسل' },
-      { href: '#/admin/users', icon: 'users', t: 'مدیریت کاربران', s: 'ایجاد و ویرایش حساب‌ها' }
+      resultLink
     ];
+    if (can('users.manage')) out.push({ href: '#/admin/users', icon: 'users', t: 'مدیریت کاربران', s: 'ایجاد و ویرایش حساب‌ها' });
+    if (can('roles.manage')) out.push({ href: '#/admin/roles', icon: 'shield', t: 'نقش‌ها و دسترسی‌ها', s: 'تعریف نقش سفارشی' });
+    return out;
   }
   if (role === 'off') {
     return [
@@ -961,12 +994,12 @@ function quickLinks() {
       { href: '#/profile', icon: 'user', t: 'حساب کاربری', s: 'تغییر نام و رمز' }
     ];
   }
-  return [
-    { href: '#/requests/new', icon: 'plus', t: 'ثبت درخواست جدید', s: 'ثبت نمونه برای آزمون' },
-    { href: '#/requests', icon: 'list', t: 'درخواست‌های من', s: 'پیگیری وضعیت' },
-    { href: '#/results', icon: 'flask', t: 'نتایج آزمون', s: 'مشاهده و چاپ گزارش' },
-    { href: '#/invoices', icon: 'wallet', t: 'صورت‌حساب‌ها', s: 'پیش‌فاکتور و پرداخت' }
-  ];
+  const out = [];
+  if (can('request.create')) out.push({ href: '#/requests/new', icon: 'plus', t: 'ثبت درخواست جدید', s: 'ثبت نمونه برای آزمون' });
+  if (canAny(['request.view_own', 'request.view_all', 'request.view_assigned'])) out.push({ href: '#/requests', icon: 'list', t: 'درخواست‌های من', s: 'پیگیری وضعیت' });
+  if (canAny(['request.view_own', 'request.view_all', 'request.view_assigned'])) out.push({ href: '#/results', icon: 'flask', t: 'نتایج آزمون', s: 'مشاهده و چاپ گزارش' });
+  if (can('invoices.view')) out.push({ href: '#/invoices', icon: 'wallet', t: 'صورت‌حساب‌ها', s: 'پیش‌فاکتور و پرداخت' });
+  return out;
 }
 async function viewDashboard(token) {
   updateChrome('داشبورد', 'نمای کلی وضعیت درخواست‌ها و اقدامات شما');
@@ -978,7 +1011,7 @@ async function viewDashboard(token) {
   const stats = S.stats || { by_status: {}, total: 0, done: 0, urgent: 0, awaiting: 0, recent: [] };
   const by = stats.by_status || {};
   const u = S.me;
-  const role = u.role;
+  const role = myBase();
   const inProgress = (by.sup || 0) + (by.off || 0) + (by.an || 0) + (by.offR || 0) + (by.supR || 0) + (by.cust || 0);
   const cards = [
     '<a class="stat" href="#/requests"><div class="ring"></div><div class="lab">' + ic('list') + 'کل درخواست‌ها</div><div class="num">' + faNum(stats.total) + '</div><div class="hint">' + faNum(inProgress) + ' مورد در جریان</div></a>',
@@ -1011,9 +1044,9 @@ async function viewDashboard(token) {
   const greet = helloHour < 12 ? 'صبح بخیر' : helloHour < 18 ? 'وقت بخیر' : 'شب بخیر';
   $('#view').innerHTML =
     '<div class="welcome"><div class="deco"></div><div><h1>' + greet + '، ' + esc(u.name) + '</h1>' +
-    '<p>' + esc(ROLE_LABEL[role]) + ' — وضعیت امروز سامانه در یک نگاه. ' +
+    '<p>' + esc(roleName(u.role)) + ' — وضعیت امروز سامانه در یک نگاه. ' +
     (stats.awaiting > 0 ? 'شما ' + faNum(stats.awaiting) + ' مورد در انتظار اقدام دارید.' : 'در حال حاضر موردی در انتظار اقدام شما نیست.') + '</p></div>' +
-    (role === 'sup' ? '<button class="btn" type="button" id="dashExt">' + ic('plus') + ' ثبت مشتری خارجی</button>' : '') +
+    (can('request.external') ? '<button class="btn" type="button" id="dashExt">' + ic('plus') + ' ثبت مشتری خارجی</button>' : '') +
     '</div>' +
     '<div class="stats">' + cards + '</div>' +
     '<div class="grid2 mt16">' +
@@ -1081,7 +1114,7 @@ async function viewList(token, mode, q) {
   const exportParams = Object.assign({}, apiParams); delete exportParams.page;
   const exportQs = qs(exportParams);
 
-  const staff = isStaff();
+  const staff = can('request.view_all');
   S.rawMap = {};
   const emptyRow = '<tr><td colspan="' + (mode === 'results' ? 11 : (staff ? 10 : 9)) + '"><div class="empty"><div class="big">' + ic('search') + '</div><p>موردی با این مشخصات پیدا نشد.</p></div></td></tr>';
   const costCell = r => staff ? '<td class="nowrap mini">' + (r.testCost ? money(r.testCost) : '<span class="muted">—</span>') + '</td>' : '';
@@ -1143,9 +1176,9 @@ async function viewList(token, mode, q) {
   $('#view').innerHTML =
     '<div class="page-title"><div><h1>' + titles[0] + '</h1><p>' + titles[1] + '</p></div>' +
     '<div class="btn-row">' +
-    (mode === 'requests' && S.me.role === 'sup' ? '<button class="btn ghost" type="button" id="extNew">' + ic('plus') + ' مشتری خارجی</button>' : '') +
-    '<a class="btn ghost" href="/api/export.xlsx' + exportQs + '" title="خروجی اکسل">' + ic('download') + ' خروجی اکسل</a>' +
-    '<a class="btn ghost" href="/api/export' + exportQs + '" title="خروجی CSV">' + ic('download') + ' CSV</a>' +
+    (mode === 'requests' && can('request.external') ? '<button class="btn ghost" type="button" id="extNew">' + ic('plus') + ' مشتری خارجی</button>' : '') +
+    (can('export.data') ? '<a class="btn ghost" href="/api/export.xlsx' + exportQs + '" title="خروجی اکسل">' + ic('download') + ' خروجی اکسل</a>' +
+    '<a class="btn ghost" href="/api/export' + exportQs + '" title="خروجی CSV">' + ic('download') + ' CSV</a>' : '') +
     '</div></div>' +
     '<form class="search-hero" id="filterForm">' +
     '<div class="search-line"><div class="quick-input"><span class="ic-wrap">' + ic('search') + '</span>' +
@@ -1193,7 +1226,7 @@ async function viewList(token, mode, q) {
   };
   const en = $('#extNew');
   if (en) en.onclick = openExternalDialog;
-  if (mode === 'requests' && S.me.role === 'sup' && q.get('ext') === '1') {
+  if (mode === 'requests' && can('request.external') && q.get('ext') === '1') {
     history.replaceState(null, '', '#/requests');
     openExternalDialog();
   }
@@ -1228,13 +1261,14 @@ function testInfoHTML(name) {
     ' · هزینه: ' + money(c.cost || 0) + (c.iso ? ' · <b>ISO 17025</b>' : '');
 }
 async function viewEditor(token, id) {
-  const supEdit = S.me.role === 'sup';
-  if (!isCust() && !supEdit) {
-    toast('این بخش مخصوص واحدهای مشتری (QC، R&D، مهندسی فروش) و سرپرست است.', 'err');
+  const supEdit = !isCust() && can('request.edit');
+  const custCreate = isCust() && can('request.create');
+  if (!custCreate && !supEdit) {
+    toast('برای نقش شما اجازه ثبت یا ویرایش درخواست تعریف نشده است.', 'err');
     go('#/requests'); return;
   }
   if (supEdit && !id) {
-    toast('سرپرست درخواست جدید ثبت نمی‌کند؛ برای مشتری خارج از سامانه از «ثبت مشتری خارجی» استفاده کنید.', 'err');
+    toast('از این بخش درخواست جدید ثبت نمی‌شود؛ برای مشتری خارج از سامانه از «ثبت مشتری خارجی» استفاده کنید.', 'err');
     go('#/requests'); return;
   }
   updateChrome(id ? 'ویرایش درخواست' : 'ثبت درخواست جدید', id ? 'درخواست #' + faNum(id) : 'اطلاعات نمونه و آزمون درخواستی را وارد کنید');
@@ -1261,10 +1295,10 @@ async function viewEditor(token, id) {
   }
 
   // نقش ثبت‌کننده (برای ویرایش توسط سرپرست از روی کاربر/درخواست خارجی تشخیص داده می‌شود)
-  let authorRole = S.me.role;
+  let authorRole = baseOfRole(S.me.role);
   if (supEdit) {
     const us = (S.users || []).find(x => x.u === r.by);
-    authorRole = us ? us.role : (r.by === 'ext' ? 'se' : 'qc');
+    authorRole = us ? baseOfRole(us.role) : (r.by === 'ext' ? 'se' : 'qc');
   }
   const isQC = authorRole === 'qc';
   const isRD = authorRole === 'rd';
@@ -1598,92 +1632,83 @@ function bindResultEditor(prefix, r) {
 }
 
 function actionPanelHTML(r) {
-  const role = S.me.role, st = r.st;
+  const st = r.st;
   if (st === 'done') {
     return '<div class="helpbox">' + ic('check') + ' این درخواست نهایی شده و در بایگانی قرار دارد.</div>';
   }
-  if (CUST_ROLES.indexOf(role) >= 0) {
+  if (isCust() && r.by === S.me.u) {
     if (st === 'draft') {
       return '<div class="action-box"><h3>' + ic('edit') + ' پیش‌نویس ارسال‌نشده</h3>' +
         '<p class="small">این درخواست هنوز برای سرپرست ارسال نشده است. می‌توانید اطلاعات را ویرایش کرده و سپس ارسال کنید.</p>' +
-        '<div class="btn-row"><a class="btn ghost" href="#/requests/' + r.id + '/edit">' + ic('edit') + ' ویرایش</a>' +
-        '<button class="btn" type="button" data-act="send">' + ic('send') + ' ارسال به سرپرست</button></div></div>';
+        '<div class="btn-row">' + (can('request.edit') ? '<a class="btn ghost" href="#/requests/' + r.id + '/edit">' + ic('edit') + ' ویرایش</a>' : '') +
+        (can('request.edit') ? '<button class="btn" type="button" data-act="send">' + ic('send') + ' ارسال به سرپرست</button>' : '') + '</div></div>';
     }
     if (st === 'sup') {
       return '<div class="action-box"><h3>' + ic('clock') + ' در انتظار بررسی سرپرست</h3>' +
         '<p class="small">درخواست شما ثبت شده است. تا زمان بررسی می‌توانید اطلاعات را اصلاح کنید.</p>' +
-        '<div class="btn-row"><a class="btn ghost" href="#/requests/' + r.id + '/edit">' + ic('edit') + ' ویرایش اطلاعات</a></div></div>';
+        (can('request.edit') ? '<div class="btn-row"><a class="btn ghost" href="#/requests/' + r.id + '/edit">' + ic('edit') + ' ویرایش اطلاعات</a></div>' : '') + '</div>';
     }
     if (st === 'cust') {
       return '<div class="action-box"><h3>' + ic('check') + ' نتیجه آماده تایید شماست</h3>' +
         '<p class="small">نتیجه آزمون را بررسی کنید. در صورت تایید، درخواست بایگانی نهایی می‌شود؛ در صورت رد، به‌عنوان درخواست تکرار با اولویت فوری به سرپرست برمی‌گردد.</p>' +
         '<div class="field"><label for="actNote">توضیح شما (اختیاری)</label><textarea id="actNote" rows="2" placeholder="مثلاً علت رد نتیجه…"></textarea></div>' +
-        '<div class="btn-row"><button class="btn" type="button" data-act="approve">' + ic('check') + ' تایید و بایگانی</button>' +
-        '<button class="btn danger" type="button" data-act="reject">' + ic('x') + ' رد نتیجه و درخواست تکرار</button></div></div>';
+        '<div class="btn-row">' + (can('request.approve') ? '<button class="btn" type="button" data-act="approve">' + ic('check') + ' تایید و بایگانی</button>' : '') +
+        (can('request.reject') ? '<button class="btn danger" type="button" data-act="reject">' + ic('x') + ' رد نتیجه و درخواست تکرار</button>' : '') + '</div></div>';
     }
     return '<div class="helpbox">در این مرحله اقدامی از شما لازم نیست. وضعیت فعلی: ' + statusPill(st) + '</div>';
   }
-  if (role === 'sup') {
-    if (st === 'sup') {
-      const prioField = r.by === 'se'
-        ? '<div class="field"><label>اولویت (از تاریخ تحویل نمونه)</label><div class="result-final mini">' + ic('calendar') + ' ' + fmtDateOnly(r.due) + '</div></div>'
-        : '<div class="field"><label for="actPrio">اولویت</label><select id="actPrio">' + optionList(PRIORITIES, r.prio || 'عادی') + '</select></div>';
-      return '<div class="action-box"><h3>' + ic('check') + ' بررسی درخواست جدید</h3>' +
-        (r.by === 'se' ? '<div class="note mb12">این درخواست از واحد مهندسی فروش است؛ اولویت از ستون «تاریخ تحویل نمونه» خوانده می‌شود.</div>' : '') +
-        '<div class="form-grid two">' + prioField +
-        '<div class="field"><label for="actNote">یادداشت / توضیح برای مسئول آزمون</label><input id="actNote" value="' + esc(r.snote || '') + '"></div></div>' +
-        '<div class="btn-row mt12"><button class="btn ghost" type="button" data-act="refer">' + ic('send') + ' ارجاع به مسئول آزمون</button>' +
-        '<a class="btn ghost" href="#/requests/' + r.id + '/edit">' + ic('edit') + ' ویرایش کامل</a>' +
-        '<button class="btn ghost" type="button" data-act="return">' + ic('arrowLeft') + ' عودت به مشتری</button></div></div>';
-    }
-    if (st === 'supR') {
-      return '<div class="action-box"><h3>' + ic('shield') + ' تایید نهایی نتیجه</h3>' +
-        '<p class="small">نتیجه توسط کارشناس ثبت و مسئول آزمون بررسی کرده است. می‌توانید مقادیر را ویرایش، سپس تایید یا عودت کنید.</p>' +
-        (r.testCost ? '<div class="note mb12"><b>هزینه انجام آزمون:</b> ' + money(r.testCost) + '</div>' : '') +
-        resultEditorHTML(r, 'spr') +
-        '<div class="field mt12"><label for="actNote">توضیح (اختیاری)</label><textarea id="actNote" rows="2"></textarea></div>' +
-        '<div class="btn-row"><button class="btn" type="button" data-act="supApprove">' + ic('check') + ' تایید و ارسال به مشتری</button>' +
-        '<button class="btn ghost" type="button" data-act="supReturn">' + ic('arrowLeft') + ' عودت به مسئول آزمون</button></div></div>';
-    }
-    return '<div class="helpbox">در این مرحله اقدام مستقیمی برای سرپرست تعریف نشده است. وضعیت: ' + statusPill(st) + '</div>';
+  if (st === 'sup' && can('workflow.refer')) {
+    const prioField = r.by === 'se'
+      ? '<div class="field"><label>اولویت (از تاریخ تحویل نمونه)</label><div class="result-final mini">' + ic('calendar') + ' ' + fmtDateOnly(r.due) + '</div></div>'
+      : '<div class="field"><label for="actPrio">اولویت</label><select id="actPrio">' + optionList(PRIORITIES, r.prio || 'عادی') + '</select></div>';
+    return '<div class="action-box"><h3>' + ic('check') + ' بررسی درخواست جدید</h3>' +
+      (r.by === 'se' ? '<div class="note mb12">این درخواست از واحد مهندسی فروش است؛ اولویت از ستون «تاریخ تحویل نمونه» خوانده می‌شود.</div>' : '') +
+      '<div class="form-grid two">' + prioField +
+      '<div class="field"><label for="actNote">یادداشت / توضیح برای مسئول آزمون</label><input id="actNote" value="' + esc(r.snote || '') + '"></div></div>' +
+      '<div class="btn-row mt12"><button class="btn ghost" type="button" data-act="refer">' + ic('send') + ' ارجاع به مسئول آزمون</button>' +
+      (can('request.edit') ? '<a class="btn ghost" href="#/requests/' + r.id + '/edit">' + ic('edit') + ' ویرایش کامل</a>' : '') +
+      '<button class="btn ghost" type="button" data-act="return">' + ic('arrowLeft') + ' عودت به مشتری</button></div></div>';
   }
-  if (role === 'off') {
-    if (st === 'off') {
-      const opts = S.analysts.length ? optionList(S.analysts.map(a => ({ v: a.name, t: a.name })), '') : '<option value="">کارشناسی فعال نیست</option>';
-      return '<div class="action-box"><h3>' + ic('users') + ' ارجاع درخواست به کارشناس</h3>' +
-        (r.by === 'se' ? '<div class="note mb12">اولویت این درخواست از تاریخ تحویل نمونه: <b>' + fmtDateOnly(r.due) + '</b></div>' : '') +
-        '<div class="form-grid two">' +
-        '<div class="field"><label for="actDelivery">تایید تحویل نمونه</label><select id="actDelivery">' +
-        optionList(['تایید', 'رد', 'عدم تحویل نمونه'], 'تایید') + '</select></div>' +
-        '<div class="field"><label for="actAnalyst">کارشناس آزمایشگاه</label><select id="actAnalyst">' + opts + '</select></div>' +
-        '<div class="field span2"><label for="actNote">توضیح برای کارشناس / سرپرست</label><textarea id="actNote" rows="2">' + esc(r.onote || '') + '</textarea></div></div>' +
-        '<div class="btn-row mt12"><button class="btn" type="button" data-act="assign" ' + (S.analysts.length ? '' : 'disabled') + '>' + ic('send') + ' ثبت و ارجاع</button>' +
-        '<span class="hint">اگر تحویل نمونه تایید نشود، درخواست جهت تعیین تکلیف به سرپرست عودت داده می‌شود.</span></div></div>';
-    }
-    if (st === 'offR') {
-      const opts = S.analysts.length ? optionList(S.analysts.map(a => ({ v: a.name, t: a.name })), r.analyst || '') : '<option value="">—</option>';
-      return '<div class="action-box"><h3>' + ic('check') + ' بررسی نتیجه کارشناس</h3>' +
-        '<p class="small">می‌توانید مقادیر نتیجه را ویرایش کنید و سپس تایید یا برای اصلاح به کارشناس عودت دهید.</p>' +
-        resultEditorHTML(r, 'ofr') +
-        '<div class="form-grid two mt12"><div class="field"><label for="actAnalyst">در صورت رد: ارجاع به کارشناس</label><select id="actAnalyst">' + opts + '</select></div>' +
-        '<div class="field"><label for="actNote">توضیح</label><textarea id="actNote" rows="1"></textarea></div></div>' +
-        '<div class="btn-row mt12"><button class="btn" type="button" data-act="offApprove">' + ic('check') + ' تایید و ارسال به سرپرست</button>' +
-        '<button class="btn danger" type="button" data-act="offReject">' + ic('refresh') + ' رد و ارجاع مجدد</button></div></div>';
-    }
-    return '<div class="helpbox">در این مرحله اقدامی از شما لازم نیست. وضعیت: ' + statusPill(st) + '</div>';
+  if (st === 'supR' && can('result.review')) {
+    return '<div class="action-box"><h3>' + ic('shield') + ' تایید نهایی نتیجه</h3>' +
+      '<p class="small">نتیجه توسط کارشناس ثبت و مسئول آزمون بررسی کرده است. می‌توانید مقادیر را ویرایش، سپس تایید یا عودت کنید.</p>' +
+      (r.testCost ? '<div class="note mb12"><b>هزینه انجام آزمون:</b> ' + money(r.testCost) + '</div>' : '') +
+      resultEditorHTML(r, 'spr') +
+      '<div class="field mt12"><label for="actNote">توضیح (اختیاری)</label><textarea id="actNote" rows="2"></textarea></div>' +
+      '<div class="btn-row"><button class="btn" type="button" data-act="supApprove">' + ic('check') + ' تایید و ارسال به مشتری</button>' +
+      '<button class="btn ghost" type="button" data-act="supReturn">' + ic('arrowLeft') + ' عودت به مسئول آزمون</button></div></div>';
   }
-  if (role === 'an') {
-    if (st === 'an') {
-      return '<div class="action-box"><h3>' + ic('flask') + ' ثبت نتیجه آزمون</h3>' +
-        '<p class="small">' + esc(r.test || '') + (r.testStd ? ' · استاندارد ' + esc(r.testStd) : '') + (r.analyst ? ' · ارجاع به ' + esc(r.analyst) : '') + '</p>' +
-        (r.onote ? '<div class="note mb12">توضیح مسئول آزمون: ' + esc(r.onote) + '</div>' : '') +
-        resultEditorHTML(r, 'an') +
-        '<div class="btn-row mt12"><button class="btn" type="button" data-act="result">' + ic('check') + ' ثبت و ارسال نتیجه</button>' +
-        '<span class="hint">فایل‌های نتیجه را می‌توانید از بخش پیوست‌ها بارگذاری کنید.</span></div></div>';
-    }
-    return '<div class="helpbox">در این مرحله اقدامی از شما لازم نیست. وضعیت: ' + statusPill(st) + '</div>';
+  if (st === 'off' && can('workflow.assign')) {
+    const opts = S.analysts.length ? optionList(S.analysts.map(a => ({ v: a.name, t: a.name })), '') : '<option value="">کارشناسی فعال نیست</option>';
+    return '<div class="action-box"><h3>' + ic('users') + ' ارجاع درخواست به کارشناس</h3>' +
+      (r.by === 'se' ? '<div class="note mb12">اولویت این درخواست از تاریخ تحویل نمونه: <b>' + fmtDateOnly(r.due) + '</b></div>' : '') +
+      '<div class="form-grid two">' +
+      '<div class="field"><label for="actDelivery">تایید تحویل نمونه</label><select id="actDelivery">' +
+      optionList(['تایید', 'رد', 'عدم تحویل نمونه'], 'تایید') + '</select></div>' +
+      '<div class="field"><label for="actAnalyst">کارشناس آزمایشگاه</label><select id="actAnalyst">' + opts + '</select></div>' +
+      '<div class="field span2"><label for="actNote">توضیح برای کارشناس / سرپرست</label><textarea id="actNote" rows="2">' + esc(r.onote || '') + '</textarea></div></div>' +
+      '<div class="btn-row mt12"><button class="btn" type="button" data-act="assign" ' + (S.analysts.length ? '' : 'disabled') + '>' + ic('send') + ' ثبت و ارجاع</button>' +
+      '<span class="hint">اگر تحویل نمونه تایید نشود، درخواست جهت تعیین تکلیف به سرپرست عودت داده می‌شود.</span></div></div>';
   }
-  return '';
+  if (st === 'offR' && can('result.review')) {
+    const opts = S.analysts.length ? optionList(S.analysts.map(a => ({ v: a.name, t: a.name })), r.analyst || '') : '<option value="">—</option>';
+    return '<div class="action-box"><h3>' + ic('check') + ' بررسی نتیجه کارشناس</h3>' +
+      '<p class="small">می‌توانید مقادیر نتیجه را ویرایش کنید و سپس تایید یا برای اصلاح به کارشناس عودت دهید.</p>' +
+      resultEditorHTML(r, 'ofr') +
+      '<div class="form-grid two mt12"><div class="field"><label for="actAnalyst">در صورت رد: ارجاع به کارشناس</label><select id="actAnalyst">' + opts + '</select></div>' +
+      '<div class="field"><label for="actNote">توضیح</label><textarea id="actNote" rows="1"></textarea></div></div>' +
+      '<div class="btn-row mt12"><button class="btn" type="button" data-act="offApprove">' + ic('check') + ' تایید و ارسال به سرپرست</button>' +
+      '<button class="btn danger" type="button" data-act="offReject">' + ic('refresh') + ' رد و ارجاع مجدد</button></div></div>';
+  }
+  if (st === 'an' && can('result.enter')) {
+    return '<div class="action-box"><h3>' + ic('flask') + ' ثبت نتیجه آزمون</h3>' +
+      '<p class="small">' + esc(r.test || '') + (r.testStd ? ' · استاندارد ' + esc(r.testStd) : '') + (r.analyst ? ' · ارجاع به ' + esc(r.analyst) : '') + '</p>' +
+      (r.onote ? '<div class="note mb12">توضیح مسئول آزمون: ' + esc(r.onote) + '</div>' : '') +
+      resultEditorHTML(r, 'an') +
+      '<div class="btn-row mt12"><button class="btn" type="button" data-act="result">' + ic('check') + ' ثبت و ارسال نتیجه</button>' +
+      '<span class="hint">فایل‌های نتیجه را می‌توانید از بخش پیوست‌ها بارگذاری کنید.</span></div></div>';
+  }
+  return '<div class="helpbox">در این مرحله اقدامی برای نقش شما تعریف نشده است. وضعیت: ' + statusPill(st) + '</div>';
 }
 
 async function viewDetail(token, sid) {
@@ -1703,13 +1728,13 @@ async function viewDetail(token, sid) {
   const invoices = d.invoices || [];
   updateChrome('درخواست #' + faNum(r.id), (r.customer || r.byName || '') + ' · ' + (r.test || '') + ' · بچ ' + (r.batch || '—'));
 
-  const editable = (CUST_ROLES.indexOf(S.me.role) >= 0 && (r.st === 'draft' || r.st === 'sup')) ||
-    (S.me.role === 'sup' && r.st === 'sup');
+  const editable = can('request.edit') && ((isCust() && r.by === S.me.u && (r.st === 'draft' || r.st === 'sup')) ||
+    (!isCust() && r.st === 'sup'));
   const top =
     '<a class="backlink" href="#/requests">' + ic('arrowRight') + ' بازگشت به کارتابل</a>' +
     '<div class="detail-top"><div><h1>درخواست #' + faNum(r.id) + ' ' + statusPill(r.st) + (needsMe(r) ? ' <span class="pill teal plain">اقدام شما</span>' : '') + '</h1>' +
     '<div class="sub">' + esc(r.customer || r.byName || '—') + ' <span>·</span> ' + esc(r.test || '—') + ' <span>·</span> بچ ' + esc(r.batch || '—') + ' <span>·</span> ' + fmtDate(r.created_at) + '</div></div>' +
-    '<div class="btn-row"><a class="btn ghost" href="/request/' + r.id + '/print" target="_blank" rel="noopener">' + ic('printer') + ' گزارش چاپی</a>' +
+    '<div class="btn-row">' + (can('print.report') ? '<a class="btn ghost" href="/request/' + r.id + '/print" target="_blank" rel="noopener">' + ic('printer') + ' گزارش چاپی</a>' : '') +
     (editable ? '<a class="btn" href="#/requests/' + r.id + '/edit">' + ic('edit') + ' ویرایش</a>' : '') + '</div></div>' + stepBar(r.st);
 
   const meta =
@@ -1756,7 +1781,7 @@ async function viewDetail(token, sid) {
     '<div class="file-row"><span class="file-ic">' + ic('file') + '</span><div class="fn">' +
     '<a href="/api/files/' + f.id + '" target="_blank" rel="noopener">' + esc(f.orig) + '</a>' +
     '<span>' + fileSize(f.size) + ' · ' + esc(f.by || '') + ' · ' + fmtDate(f.at) + '</span></div>' +
-    ((S.me.role === 'sup' || f.by === S.me.u) ? '<button class="del" type="button" data-delfile="' + f.id + '" title="حذف فایل">×</button>' : '') + '</div>'
+    ((can('files.delete') || f.by === S.me.u) ? '<button class="del" type="button" data-delfile="' + f.id + '" title="حذف فایل">×</button>' : '') + '</div>'
   ).join('') || '<p class="muted small">فایلی پیوست نشده است.</p>';
 
   const msgRows = msgs.map(m => {
@@ -1773,7 +1798,7 @@ async function viewDetail(token, sid) {
     '<a class="linkish" href="/invoice/' + v.id + '/print" target="_blank" rel="noopener">چاپ</a></div>'
   ).join('') : '';
 
-  const fileDeleteAllowed = S.me.role === 'sup' || files.some(f => f.by === S.me.u);
+  const fileDeleteAllowed = can('files.delete') || files.some(f => f.by === S.me.u);
 
   $('#view').innerHTML =
     top + '<div class="detail-cols"><div class="stack">' +
@@ -1784,17 +1809,17 @@ async function viewDetail(token, sid) {
     '<div class="card"><div class="card-head"><h2>گردش کار و سابقه</h2><span class="cnt">' + faNum(events.length) + '</span></div>' +
     '<div class="card-body">' + timeline + '</div></div>' +
     '<div class="card" id="conversation"><div class="card-head"><h2>گفتگو و پیام‌ها</h2><span class="cnt">' + faNum(msgs.length) + '</span>' +
-    '<span class="spacer"></span><span class="sub">' + (isStaff() ? 'می‌توانید یادداشت داخلی ثبت کنید (برای مشتری نمایش داده نمی‌شود).' : 'پیام شما برای تیم آزمایشگاه ارسال می‌شود.') + '</span></div>' +
+    '<span class="spacer"></span><span class="sub">' + (can('messages.internal') ? 'می‌توانید یادداشت داخلی ثبت کنید (برای مشتری نمایش داده نمی‌شود).' : 'پیام شما برای تیم آزمایشگاه ارسال می‌شود.') + '</span></div>' +
     '<div class="card-body"><div class="msgs" id="msgList">' + msgRows + '</div>' +
-    '<form class="msg-form" id="msgForm"><div class="field"><textarea id="msgText" rows="2" placeholder="پیام خود را بنویسید…"></textarea></div>' +
-    '<div class="row">' + (isStaff() ? '<label class="check"><input type="checkbox" id="msgInternal"> یادداشت داخلی (مخفی از مشتری)</label>' : '') +
-    '<span class="spacer"></span><button class="btn" type="submit" id="msgSend">' + ic('send') + ' ارسال پیام</button></div></form>' +
+    (can('messages.send') ? '<form class="msg-form" id="msgForm"><div class="field"><textarea id="msgText" rows="2" placeholder="پیام خود را بنویسید…"></textarea></div>' +
+    '<div class="row">' + (can('messages.internal') ? '<label class="check"><input type="checkbox" id="msgInternal"> یادداشت داخلی (مخفی از مشتری)</label>' : '') +
+    '<span class="spacer"></span><button class="btn" type="submit" id="msgSend">' + ic('send') + ' ارسال پیام</button></div></form>' : '') +
     '</div></div>' +
     '</div><div class="detail-side">' +
     '<div class="card"><div class="card-head"><h2>پیوست‌ها</h2><span class="cnt">' + faNum(files.length) + '</span></div><div class="card-body">' +
     fileRows +
-    '<div class="upload-line"><input type="file" id="fileInput" multiple accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.xls,.xlsx,.doc,.docx,.csv,.txt,.zip,.rar,.7z">' +
-    '<button class="btn sm" type="button" id="uploadBtn">' + ic('upload') + ' آپلود</button></div>' +
+    (can('files.upload') ? '<div class="upload-line"><input type="file" id="fileInput" multiple accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.xls,.xlsx,.doc,.docx,.csv,.txt,.zip,.rar,.7z">' +
+    '<button class="btn sm" type="button" id="uploadBtn">' + ic('upload') + ' آپلود</button></div>' : '') +
     '<div class="hint">حداکثر حجم هر فایل ۱۵ مگابایت. فرمت‌های مجاز: PDF، تصویر، اکسل، ورد، CSV، TXT و ZIP.</div></div></div>' +
     '<div class="card"><div class="card-head"><h2>اطلاعات پرونده</h2></div><div class="card-body">' +
     '<div class="small"><b>ثبت‌کننده:</b> ' + esc(r.byName || r.by || '—') + ' <span class="muted">(' + esc(roleName(r.by) || r.by || '') + ')</span></div>' +
@@ -1949,14 +1974,14 @@ async function viewNotifications(token) {
    صورت‌حساب‌ها
    -------------------------------------------------------------------------- */
 async function viewInvoices(token) {
-  if (!isCust() && S.me.role !== 'sup') {
+  if (!can('invoices.view')) {
     toast('دسترسی به صورتحساب‌ها برای نقش شما مجاز نیست.', 'err');
     go('#/dashboard'); return;
   }
   updateChrome('صورت‌حساب‌ها', 'پیش‌فاکتورها، مبالغ و وضعیت پرداخت');
   $('#view').innerHTML = '<div class="loading"><span class="spinner"></span> در حال بارگذاری…</div>';
   const jobs = [api('/api/invoices')];
-  if (S.me.role === 'sup') jobs.push(api('/api/requests?per=100'));
+  if (can('invoices.manage')) jobs.push(api('/api/requests?per=100'));
   const rr = await Promise.all(jobs);
   if (!S.me || token !== S.navTok) return;
   const r = rr[0];
@@ -1964,7 +1989,7 @@ async function viewInvoices(token) {
   const items = r.items || [];
   const reqs = ((rr[1] && rr[1].items) || []).filter(x => x.by === 'ext');
 
-  const addForm = S.me.role === 'sup' ?
+  const addForm = can('invoices.manage') ?
     '<div class="card mb16"><div class="card-head"><h2>صدور پیش‌فاکتور جدید</h2></div><div class="card-body">' +
     '<form id="invForm" class="form-grid">' +
     '<div class="field"><label for="invReq">درخواست <span class="req">*</span></label><select id="invReq"><option value="">انتخاب درخواست…</option>' +
@@ -1984,7 +2009,7 @@ async function viewInvoices(token) {
     '<td><span class="pill ' + (v.status === 'paid' ? 'green' : v.status === 'canceled' ? 'gray' : 'amber') + '">' + esc(INVOICE_STATUS[v.status] || v.status) + '</span></td>' +
     '<td class="nowrap mini">' + fmtDate(v.created_at) + '</td>' +
     '<td class="actions"><a class="btn sm ghost" href="/invoice/' + v.id + '/print" target="_blank" rel="noopener">' + ic('printer') + ' چاپ</a>' +
-    (S.me.role === 'sup' ?
+    (can('invoices.manage') ?
       (v.status !== 'paid' ? '<button class="btn sm ok" type="button" data-paid="' + v.id + '">' + ic('check') + ' پرداخت</button>' : '') +
       (v.status === 'unpaid' ? '<button class="btn sm ghost" type="button" data-cancel="' + v.id + '">لغو</button>' : '') +
       (v.status === 'paid' ? '<button class="btn sm ghost" type="button" data-unpaid="' + v.id + '">بازگشت</button>' : '') +
@@ -2028,42 +2053,113 @@ async function viewInvoices(token) {
 /* --------------------------------------------------------------------------
    مدیریت کاربران
    -------------------------------------------------------------------------- */
+async function ensurePermMeta() {
+  if (S.permMeta && S.permMeta.groups) return S.permMeta;
+  const r = await api('/api/permissions');
+  if (!r.error && r.groups) S.permMeta = r;
+  return S.permMeta;
+}
+async function ensureRoleList() {
+  if (S.roleList && S.roleList.length) return S.roleList;
+  const r = await api('/api/roles');
+  if (!r.error) {
+    S.roleList = r.items || [];
+    const map = {};
+    S.roleList.forEach(x => { map[x.key] = { name: x.name, base: x.base }; });
+    if (Object.keys(map).length) S.roles = Object.assign({}, S.roles, map);
+  }
+  return S.roleList || [];
+}
+function roleOptionsHTML(selected) {
+  const items = (S.roleList && S.roleList.length)
+    ? S.roleList.map(x => ({ v: x.key, t: x.name + (x.system ? '' : ' (سفارشی)') }))
+    : Object.keys(S.roles || {}).map(k => ({ v: k, t: S.roles[k].name }));
+  return optionList(items, selected);
+}
+function permGroupsHTML(selected) {
+  const meta = S.permMeta;
+  const sel = selected || {};
+  return meta.groups.map(g =>
+    '<div class="perm-group" data-group="' + esc(g.key) + '"><div class="perm-head"><b>' + esc(g.label) + '</b>' +
+    '<button class="linkish" type="button" data-toggle-group="' + esc(g.key) + '">همه / هیچ</button></div>' +
+    g.items.map(it => '<label class="check perm-item"><input type="checkbox" data-perm="' + esc(it.key) + '" ' + (sel[it.key] ? 'checked' : '') + '>' +
+      '<span><b>' + esc(it.label) + '</b>' + (it.hint ? '<small class="muted">' + esc(it.hint) + '</small>' : '') + '</span></label>').join('') +
+    '</div>').join('');
+}
+function bindPermGroups(root) {
+  $$('[data-toggle-group]', root).forEach(btn => {
+    btn.onclick = () => {
+      const g = $('[data-group="' + btn.dataset.toggleGroup + '"]', root);
+      if (!g) return;
+      const items = $$('[data-perm]', g);
+      const on = items.some(i => !i.checked);
+      items.forEach(i => { i.checked = on; });
+    };
+  });
+}
+function readPerms(root) {
+  const out = {};
+  $$('[data-perm]', root).forEach(i => { out[i.dataset.perm] = !!i.checked; });
+  return out;
+}
+async function openUserPerms(u) {
+  const meta = await ensurePermMeta();
+  if (!meta) { toast('دریافت فهرست دسترسی‌ها ممکن نشد.', 'err'); return; }
+  const body = '<p class="small muted">دسترسی‌های نقش «' + esc(roleName(u.role)) + '» به‌صورت خودکار اعمال می‌شود. برای این کاربر می‌توانید هر مورد را جداگانه فعال یا غیرفعال کنید.</p>' +
+    permGroupsHTML(u.perms || {}) +
+    '<div class="btn-row mt12" style="justify-content:flex-end"><button class="btn" type="button" id="permSave">' + ic('check') + ' ذخیره دسترسی‌ها</button></div>';
+  const d = openDialog('دسترسی‌های ' + u.name, body, dlg => {
+    bindPermGroups(dlg);
+    $('#permSave', dlg).onclick = async () => {
+      const perms = readPerms(dlg);
+      const btn = $('#permSave', dlg); btn.disabled = true;
+      const x = await api('/api/users/' + encodeURIComponent(u.u), { method: 'PUT', body: { perms: perms } });
+      btn.disabled = false;
+      if (x.error) { toast(x.error, 'err'); return; }
+      toast('دسترسی‌های کاربر ذخیره شد.', 'ok');
+      dlg.close();
+      await loadCommon();
+      route();
+    };
+  });
+}
+
 async function viewUsers(token) {
-  if (S.me.role !== 'sup') { toast('فقط سرپرست به مدیریت کاربران دسترسی دارد.', 'err'); go('#/dashboard'); return; }
-  updateChrome('مدیریت کاربران', 'ایجاد حساب کارکنان و مشتریان، تغییر نقش و رمز عبور');
+  if (!can('users.manage')) { toast('برای نقش شما دسترسی «مدیریت کاربران» تعریف نشده است.', 'err'); go('#/dashboard'); return; }
+  updateChrome('مدیریت کاربران', 'ایجاد حساب، تغییر نقش، نام کاربری و دسترسی اختصاصی افراد');
   $('#view').innerHTML = '<div class="loading"><span class="spinner"></span> در حال بارگذاری…</div>';
-  const r = await api('/api/users');
+  const [r] = await Promise.all([api('/api/users'), ensurePermMeta(), ensureRoleList()]);
   if (!S.me || token !== S.navTok) return;
   if (r.error) { $('#view').innerHTML = '<div class="card"><div class="empty"><p>' + esc(r.error) + '</p></div></div>'; return; }
   const users = r.items || [];
   S.users = users;
-  const roleOpts = sel => optionList(Object.keys(ROLE_LABEL).map(k => ({ v: k, t: ROLE_LABEL[k] })), sel);
   const rows = users.map(u =>
     '<tr data-u="' + esc(u.u) + '"><td class="who"><b>' + esc(u.name) + (u.u === S.me.u ? ' <span class="pill teal plain">شما</span>' : '') + '</b>' +
-    '<span class="mono">' + esc(u.u) + '</span></td>' +
+    '<span class="mono">' + esc(u.u) + '</span>' + (u.must_change ? '<div class="mini muted">رمز باید تغییر کند</div>' : '') + '</td>' +
     '<td><input class="table-input" data-f="name" value="' + esc(u.name) + '"></td>' +
+    '<td><input class="table-input mono" data-f="new_u" value="' + esc(u.u) + '" ' + (u.u === S.me.u ? '' : '') + '></td>' +
     '<td><input class="table-input" data-f="email" type="email" value="' + esc(u.email || '') + '"></td>' +
-    '<td><select class="table-input" data-f="role" ' + (u.u === S.me.u ? 'disabled' : '') + '>' + roleOpts(u.role) + '</select></td>' +
-    '<td><label class="check"><input type="checkbox" data-f="active" ' + (u.active ? 'checked' : '') + ' ' + (u.u === S.me.u ? 'disabled' : '') + '> فعال</label>' +
-    (u.must_change ? '<div class="mini muted">رمز باید تغییر کند</div>' : '') + '</td>' +
+    '<td><select class="table-input" data-f="role" ' + (u.u === S.me.u ? 'disabled' : '') + '>' + roleOptionsHTML(u.role) + '</select></td>' +
+    '<td><label class="check"><input type="checkbox" data-f="active" ' + (u.active ? 'checked' : '') + ' ' + (u.u === S.me.u ? 'disabled' : '') + '> فعال</label></td>' +
     '<td><input class="table-input" type="password" data-f="p" placeholder="رمز موقت جدید" autocomplete="new-password"></td>' +
     '<td class="actions"><button class="btn sm" type="button" data-saveuser>' + ic('check') + ' ذخیره</button>' +
+    (u.u !== S.me.u ? '<button class="btn sm ghost" type="button" data-perms>' + ic('shield') + ' دسترسی‌ها</button>' : '') +
     (u.u !== S.me.u ? '<button class="btn sm danger" type="button" data-deluser>' + ic('trash') + '</button>' : '') + '</td></tr>'
   ).join('');
 
   $('#view').innerHTML =
-    '<div class="page-title"><div><h1>مدیریت کاربران</h1><p>حساب مشتریان و کارکنان را مدیریت کنید. رمز اولیه/موقت در اولین ورود باید تغییر کند.</p></div></div>' +
+    '<div class="page-title"><div><h1>مدیریت کاربران</h1><p>حساب‌ها را ایجاد و نقش آن‌ها را انتخاب کنید. با دکمه «دسترسی‌ها» می‌توانید دسترسی هر فرد را جداگانه کم یا زیاد کنید.</p></div></div>' +
     '<div class="card mb16"><div class="card-head"><h2>ایجاد حساب جدید</h2></div><div class="card-body">' +
     '<form id="userForm" class="form-grid">' +
     '<div class="field"><label for="u_name">نام و نام خانوادگی <span class="req">*</span></label><input id="u_name"></div>' +
     '<div class="field"><label for="u_user">نام کاربری (انگلیسی) <span class="req">*</span></label><input id="u_user" autocomplete="off" placeholder="مثلاً analyst1"></div>' +
     '<div class="field"><label for="u_email">ایمیل</label><input id="u_email" type="email"></div>' +
-    '<div class="field"><label for="u_role">نقش</label><select id="u_role">' + roleOpts('an') + '</select></div>' +
+    '<div class="field"><label for="u_role">نقش</label><select id="u_role">' + roleOptionsHTML('an') + '</select></div>' +
     '<div class="field"><label for="u_pass">رمز اولیه <span class="req">*</span></label><input id="u_pass" type="password" autocomplete="new-password"></div>' +
     '<div class="field"><label>&nbsp;</label><button class="btn" type="submit" id="uAdd">' + ic('plus') + ' ایجاد کاربر</button></div>' +
-    '</form><div class="hint">نام کاربری فقط شامل حروف انگلیسی، عدد، نقطه، خط تیره و زیرخط و بین ۳ تا ۳۲ کاراکتر باشد.</div></div></div>' +
+    '</form><div class="hint">نام کاربری فقط شامل حروف انگلیسی، عدد، نقطه، خط تیره و زیرخط و بین ۳ تا ۳۲ کاراکتر باشد. برای دسترسی‌های سفارشی هر فرد، پس از ایجاد از دکمه «دسترسی‌ها» در جدول استفاده کنید.</div></div></div>' +
     '<div class="card"><div class="card-head"><h2>کاربران</h2><span class="cnt">' + faNum(users.length) + '</span></div>' +
-    '<div class="tw"><table class="tbl"><thead><tr><th>کاربر</th><th>نام</th><th>ایمیل</th><th>نقش</th><th>وضعیت</th><th>رمز جدید</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
+    '<div class="tw"><table class="tbl"><thead><tr><th>کاربر</th><th>نام</th><th>نام کاربری</th><th>ایمیل</th><th>نقش</th><th>وضعیت</th><th>رمز جدید</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
 
   $('#userForm').onsubmit = async e => {
     e.preventDefault();
@@ -2083,6 +2179,8 @@ async function viewUsers(token) {
       name: per('name').value.trim(), email: per('email').value.trim(),
       role: per('role').value, active: per('active').checked
     };
+    const newU = per('new_u').value.trim();
+    if (newU && newU !== u) body.new_u = newU;
     const p = per('p').value;
     if (p) body.p = p;
     b.disabled = true;
@@ -2092,6 +2190,11 @@ async function viewUsers(token) {
     toast('تغییرات کاربر ذخیره شد.', 'ok');
     await loadCommon();
     route();
+  });
+  $$('[data-perms]').forEach(b => b.onclick = () => {
+    const tr = b.closest('tr');
+    const u = users.find(x => x.u === tr.dataset.u);
+    if (u) openUserPerms(u);
   });
   $$('[data-deluser]').forEach(b => b.onclick = async () => {
     const tr = b.closest('tr'); const u = tr.dataset.u;
@@ -2103,6 +2206,107 @@ async function viewUsers(token) {
     route();
   });
 }
+
+/* --------------------------------------------------------------------------
+   نقش‌ها و دسترسی‌ها
+   -------------------------------------------------------------------------- */
+async function openRoleDialog(role) {
+  const meta = await ensurePermMeta();
+  if (!meta) { toast('دریافت فهرست دسترسی‌ها ممکن نشد.', 'err'); return; }
+  const isNew = !role;
+  const r = role || { key: '', name: '', base: 'qc', perms: {} };
+  const baseOpts = optionList(meta.bases.map(b => ({ v: b.key, t: b.label })), r.base, '');
+  const body =
+    '<div class="form-grid two">' +
+    (isNew ? '<div class="field"><label for="roleKey">کلید نقش (انگلیسی) <span class="req">*</span></label><input id="roleKey" placeholder="مثلاً qc_manager"></div>' : '<div class="field"><label>کلید نقش</label><input value="' + esc(r.key) + '" disabled></div>') +
+    '<div class="field"><label for="roleName">نام نمایشی <span class="req">*</span></label><input id="roleName" value="' + esc(r.name) + '"></div>' +
+    '<div class="field"><label for="roleBase">نوع پایه</label><select id="roleBase" ' + (!isNew && r.system ? 'disabled' : '') + '>' + baseOpts + '</select></div>' +
+    '<div class="field"><label>&nbsp;</label><div class="hint">نوع پایه تعیین می‌کند گردش کار این نقش بر اساس کدام مسیر باشد (مشتری، سرپرست، مسئول آزمون یا کارشناس).</div></div>' +
+    '</div>' +
+    '<div class="section-title mt12">دسترسی‌ها</div>' +
+    '<p class="small muted">با انتخاب نوع پایه، دسترسی‌های پیشنهادی آن اعمال می‌شود؛ سپس می‌توانید هر مورد را کم یا زیاد کنید.</p>' +
+    '<div id="rolePerms">' + permGroupsHTML((r.perms && Object.keys(r.perms).length) ? r.perms : ((meta.defaults && meta.defaults[r.base]) || {})) + '</div>' +
+    '<div class="btn-row mt12" style="justify-content:flex-end"><button class="btn" type="button" id="roleSave">' + ic('check') + ' ذخیره نقش</button></div>';
+  const d = openDialog(isNew ? 'ساخت نقش جدید' : 'ویرایش نقش ' + r.name, body, dlg => {
+    const baseSel = $('#roleBase', dlg);
+    baseSel.onchange = () => {
+      const defs = (meta.defaults && meta.defaults[baseSel.value]) || {};
+      $$('[data-perm]', $('#rolePerms', dlg)).forEach(i => { i.checked = !!defs[i.dataset.perm]; });
+    };
+    bindPermGroups(dlg);
+    $('#roleSave', dlg).onclick = async () => {
+      const perms = readPerms($('#rolePerms', dlg));
+      const body = { name: val('#roleName'), base: baseSel.value, perms: perms };
+      if (isNew) {
+        body.key = (val('#roleKey') || '').toLowerCase();
+        if (!body.key) { toast('کلید نقش را وارد کنید.', 'err'); return; }
+      }
+      const btn = $('#roleSave', dlg); btn.disabled = true;
+      const x = isNew ? await api('/api/roles', { method: 'POST', body: body })
+        : await api('/api/roles/' + encodeURIComponent(r.key), { method: 'PUT', body: body });
+      btn.disabled = false;
+      if (x.error) { toast(x.error, 'err'); return; }
+      toast(isNew ? 'نقش جدید ساخته شد.' : 'نقش به‌روزرسانی شد.', 'ok');
+      dlg.close();
+      await ensureRoleListRefresh();
+      route();
+    };
+  });
+}
+async function ensureRoleListRefresh() {
+  S.roleList = null;
+  const r = await api('/api/roles');
+  if (!r.error) {
+    S.roleList = r.items || [];
+    const map = {};
+    S.roleList.forEach(x => { map[x.key] = { name: x.name, base: x.base }; });
+    S.roles = Object.assign({}, S.roles, map);
+    Object.keys(S.roles).forEach(k => { ROLE_LABEL[k] = S.roles[k].name; if (!ROLE_SHORT[k]) ROLE_SHORT[k] = S.roles[k].name; });
+  }
+}
+
+async function viewRoles(token) {
+  if (!can('roles.manage')) { toast('برای نقش شما دسترسی «تعریف نقش و دسترسی» تعریف نشده است.', 'err'); go('#/dashboard'); return; }
+  updateChrome('نقش‌ها و دسترسی‌ها', 'ساخت نقش سفارشی و تعیین دقیق دسترسی‌ها');
+  $('#view').innerHTML = '<div class="loading"><span class="spinner"></span> در حال بارگذاری…</div>';
+  const [r] = await Promise.all([api('/api/roles'), ensurePermMeta()]);
+  if (!S.me || token !== S.navTok) return;
+  if (r.error) { $('#view').innerHTML = '<div class="card"><div class="empty"><p>' + esc(r.error) + '</p></div></div>'; return; }
+  const roles = r.items || [];
+  S.roleList = roles;
+  const rows = roles.map(x => {
+    const cnt = S.permMeta ? S.permMeta.keys.filter(k => x.perms && x.perms[k]).length : '—';
+    return '<tr data-role="' + esc(x.key) + '"><td class="mono"><b>' + esc(x.key) + '</b></td>' +
+      '<td>' + esc(x.name) + '</td>' +
+      '<td>' + esc((S.permMeta && (S.permMeta.bases.find(b => b.key === x.base) || {}).label) || x.base) + '</td>' +
+      '<td>' + faNum(x.users || 0) + '</td>' +
+      '<td><span class="pill ' + (x.system ? 'teal plain' : 'amber plain') + '">' + (x.system ? 'پیش‌فرض' : 'سفارشی') + '</span></td>' +
+      '<td class="mini">' + faNum(cnt) + ' دسترسی فعال</td>' +
+      '<td class="actions"><button class="btn sm" type="button" data-editrole>' + ic('edit') + ' ویرایش</button>' +
+      (!x.system ? '<button class="btn sm danger" type="button" data-delrole ' + (x.users ? 'disabled title="به کاربر اختصاص دارد"' : '') + '>' + ic('trash') + '</button>' : '') + '</td></tr>';
+  }).join('');
+  $('#view').innerHTML =
+    '<div class="page-title"><div><h1>نقش‌ها و دسترسی‌ها</h1><p>از میان امکانات تعریف‌شده، نقش بسازید و مشخص کنید هر نقش به چه بخش‌هایی دسترسی دارد.</p></div>' +
+    '<div class="btn-row"><button class="btn" type="button" id="roleAdd">' + ic('plus') + ' نقش جدید</button></div></div>' +
+    '<div class="card"><div class="tw"><table class="tbl"><thead><tr><th>کلید</th><th>نام نقش</th><th>نوع پایه</th><th>کاربران</th><th>نوع</th><th>دسترسی</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    '<div class="card-foot"><div class="hint">نقش‌های پیش‌فرض قابل حذف نیستند اما دسترسی آن‌ها قابل تنظیم است. نقش سفارشی از «نوع پایه» خود گردش کار را به ارث می‌برد.</div></div></div>';
+  $('#roleAdd').onclick = () => openRoleDialog(null);
+  $$('[data-editrole]').forEach(b => b.onclick = () => {
+    const tr = b.closest('tr');
+    const role = roles.find(x => x.key === tr.dataset.role);
+    if (role) openRoleDialog(role);
+  });
+  $$('[data-delrole]').forEach(b => b.onclick = async () => {
+    const tr = b.closest('tr'); const key = tr.dataset.role;
+    if (!confirm('نقش «' + key + '» حذف شود؟')) return;
+    const x = await api('/api/roles/' + encodeURIComponent(key), { method: 'DELETE' });
+    if (x.error) { toast(x.error, 'err'); return; }
+    toast('نقش حذف شد.', 'ok');
+    await ensureRoleListRefresh();
+    route();
+  });
+}
+
 
 /* --------------------------------------------------------------------------
    تعریف آزمون‌ها
@@ -2124,7 +2328,7 @@ function catalogRow(c) {
     '<td><button class="btn sm danger" type="button" data-delrow>' + ic('trash') + '</button></td></tr>';
 }
 async function viewCatalog(token) {
-  if (S.me.role !== 'sup') { toast('فقط سرپرست به تعریف آزمون‌ها دسترسی دارد.', 'err'); go('#/dashboard'); return; }
+  if (!can('catalog.manage')) { toast('برای نقش شما دسترسی «تعریف آزمون‌ها» تعریف نشده است.', 'err'); go('#/dashboard'); return; }
   updateChrome('تعریف آزمون‌ها', 'کاتالوگ آزمون‌ها، نام علمی، استاندارد، پارامترها، عدم قطعیت، محدوده پذیرش و هزینه');
   $('#view').innerHTML = '<div class="loading"><span class="spinner"></span> در حال بارگذاری…</div>';
   const r = await api('/api/catalog');
@@ -2186,17 +2390,19 @@ async function viewCatalog(token) {
    حساب کاربری
    -------------------------------------------------------------------------- */
 async function viewProfile(token) {
-  updateChrome('حساب کاربری', 'مشخصات و امنیت حساب شما');
+  updateChrome('حساب کاربری', 'مشخصات، نام کاربری و امنیت حساب شما');
   const u = S.me;
   $('#view').innerHTML =
-    '<div class="page-title"><div><h1>حساب کاربری</h1><p>مشخصات خود را ویرایش کنید و رمز عبور را تغییر دهید.</p></div></div>' +
+    '<div class="page-title"><div><h1>حساب کاربری</h1><p>مشخصات خود را ویرایش کنید و در صورت نیاز نام کاربری یا رمز عبور را تغییر دهید.</p></div></div>' +
     '<div class="grid2"><div class="stack">' +
     '<div class="card"><div class="card-head"><h2>مشخصات</h2></div><div class="card-body">' +
     '<form id="profileForm" class="form-grid two">' +
-    '<div class="field"><label>نام کاربری</label><input value="' + esc(u.u) + '" disabled></div>' +
-    '<div class="field"><label>نقش</label><input value="' + esc(ROLE_LABEL[u.role]) + '" disabled></div>' +
+    '<div class="field"><label for="p_u">نام کاربری</label><input id="p_u" class="mono" value="' + esc(u.u) + '" autocomplete="off"></div>' +
+    '<div class="field"><label>نقش</label><input value="' + esc(roleName(u.role)) + '" disabled></div>' +
     '<div class="field"><label for="p_name">نام و نام خانوادگی / شرکت <span class="req">*</span></label><input id="p_name" value="' + esc(u.name) + '"></div>' +
     '<div class="field"><label for="p_email">ایمیل</label><input id="p_email" type="email" value="' + esc(u.email || '') + '"></div>' +
+    '<div class="field span2"><label for="p_old">رمز فعلی (فقط برای تغییر نام کاربری)</label><input id="p_old" type="password" autocomplete="current-password"></div>' +
+    '<div class="span2 hint">اگر نام کاربری را تغییر دهید، همه درخواست‌ها، پیام‌ها و سابقه‌های مرتبط به‌طور خودکار به نام جدید منتقل می‌شوند. برای این کار رمز فعلی لازم است.</div>' +
     '<div class="span2 btn-row" style="justify-content:flex-end"><button class="btn" type="submit">' + ic('check') + ' ذخیره مشخصات</button></div>' +
     '</form></div></div>' +
     '<div class="card"><div class="card-head"><h2>تغییر رمز عبور</h2></div><div class="card-body">' +
@@ -2208,7 +2414,7 @@ async function viewProfile(token) {
     '</form></div></div></div>' +
     '<div class="stack"><div class="card"><div class="card-head"><h2>اطلاعات حساب</h2></div><div class="card-body">' +
     '<div class="small"><b>نام کاربری:</b> <span class="mono">' + esc(u.u) + '</span></div>' +
-    '<div class="small mt8"><b>نقش:</b> ' + esc(ROLE_LABEL[u.role]) + '</div>' +
+    '<div class="small mt8"><b>نقش:</b> ' + esc(roleName(u.role)) + '</div>' +
     '<div class="small mt8"><b>تاریخ ایجاد:</b> ' + fmtDate(u.created_at) + '</div>' +
     '<div class="small mt8"><b>وضعیت:</b> ' + (u.active ? '<span class="pill green">فعال</span>' : '<span class="pill gray">غیرفعال</span>') + '</div>' +
     '<hr class="hr"><button class="btn danger" type="button" id="profileOut">' + ic('logout') + ' خروج از حساب</button>' +
@@ -2220,7 +2426,13 @@ async function viewProfile(token) {
 
   $('#profileForm').onsubmit = async e => {
     e.preventDefault();
-    const x = await api('/api/profile', { method: 'PUT', body: { name: val('#p_name'), email: val('#p_email') } });
+    const body = { name: val('#p_name'), email: val('#p_email'), u: val('#p_u') };
+    if (!body.u.trim()) { toast('نام کاربری نمی‌تواند خالی باشد.', 'err'); return; }
+    if (body.u !== S.me.u) {
+      if (!val('#p_old')) { toast('برای تغییر نام کاربری، رمز فعلی را وارد کنید.', 'err'); return; }
+      body.old = val('#p_old');
+    }
+    const x = await api('/api/profile', { method: 'PUT', body: body });
     if (x.error) { toast(x.error, 'err'); return; }
     S.me = Object.assign({}, S.me, x.user);
     toast('مشخصات ذخیره شد.', 'ok');
@@ -2248,6 +2460,7 @@ window.addEventListener('hashchange', () => { route(); });
     const r = await api('/api/me');
     if (r && r.user) {
       S.me = r.user; S.csrf = r.csrf || '';
+      applyMe(r);
       if (S.me.must_change) { renderForce(); return; }
       await loadCommon();
       renderShell();

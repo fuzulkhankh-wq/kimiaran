@@ -263,6 +263,61 @@ class FlowTest(unittest.TestCase):
                             headers=self.h(self.csrf))
         self.assertEqual(r.status_code, 400)
 
+    def test_roles_and_permission_overrides(self):
+        # حساب پیش‌فرض مدیر کل با همه دسترسی‌ها
+        me = self.admin.get('/api/me').get_json()
+        self.assertEqual(me['user']['role'], 'adm')
+        self.assertEqual(me['user']['base'], 'adm')
+        self.assertTrue(me['user']['perms']['users.manage'])
+        self.assertTrue(me['user']['perms']['roles.manage'])
+        self.assertIn('adm', me['roles'])
+
+        # ساخت نقش سفارشی از پایه QC و دسترسی مشاهده همه درخواست‌ها
+        r = self.admin.post('/api/roles', json={
+            'key': 'qc_lead', 'name': 'سرپرست QC', 'base': 'qc',
+            'perms': {'request.view_all': True}}, headers=self.h(self.csrf))
+        self.assertEqual(r.status_code, 200, r.get_json())
+
+        lead, lead_csrf = self.add_user('lead1', 'سرپرست کیو سی', 'qc_lead')
+        me = lead.get('/api/me').get_json()
+        self.assertEqual(me['user']['base'], 'qc')
+        self.assertTrue(me['user']['perms']['request.view_all'])
+        self.assertTrue(me['user']['perms']['request.create'])
+        self.assertFalse(me['user']['perms']['users.manage'])
+        self.assertIn('qc_lead', me['roles'])
+
+        # نقش سفارشی بدون دسترسی مدیریت نباید کاربران/نقش‌ها را ببیند
+        self.assertEqual(lead.get('/api/users').status_code, 403)
+        self.assertEqual(lead.get('/api/roles').status_code, 403)
+
+        # دسترسی اختصاصی برای یک کاربر
+        r = self.admin.put('/api/users/lead1', json={
+            'perms': {'messages.internal': True}}, headers=self.h(self.csrf))
+        self.assertEqual(r.status_code, 200, r.get_json())
+        me = lead.get('/api/me').get_json()
+        self.assertTrue(me['user']['perms']['messages.internal'])
+        self.assertTrue(me['user']['overrides']['messages.internal'])
+
+        # نقش‌های پیش‌فرض حذف نمی‌شوند
+        self.assertEqual(self.admin.delete('/api/roles/sup',
+                                           headers=self.h(self.csrf)).status_code, 400)
+        # نقش بدون کاربر قابل حذف است
+        self.admin.post('/api/roles', json={
+            'key': 'temp', 'name': 'موقت', 'base': 'qc'}, headers=self.h(self.csrf))
+        self.assertEqual(self.admin.delete('/api/roles/temp',
+                                           headers=self.h(self.csrf)).status_code, 200)
+
+        # تغییر نام کاربری توسط خود کاربر و حفظ ورود
+        r = lead.put('/api/profile', json={
+            'name': 'سرپرست کیو سی', 'u': 'lead_qc', 'old': 'Password123X'},
+            headers=self.h(lead_csrf))
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(r.get_json()['user']['u'], 'lead_qc')
+        self.assertEqual(lead.get('/api/me').get_json()['user']['u'], 'lead_qc')
+        # ورود با نام کاربری جدید
+        c = self.app.test_client()
+        self.login(c, 'lead_qc', 'Password123X')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

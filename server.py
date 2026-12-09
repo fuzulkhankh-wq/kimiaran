@@ -82,11 +82,76 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 # ---------------------------------------------------------------------------
 # ثابت‌ها
 # ---------------------------------------------------------------------------
+BASE_ROLES = ('qc', 'rd', 'se', 'sup', 'off', 'an', 'adm')
 CUST = {'qc', 'rd', 'se'}
 STAFF = {'sup', 'off', 'an'}
-ALL_ROLES = CUST | STAFF
+ALL_ROLES = set(BASE_ROLES)
 LABEL = {'qc': 'QC', 'rd': 'R&D', 'se': 'مهندسی فروش',
-         'sup': 'سرپرست', 'off': 'مسئول آزمون', 'an': 'کارشناس'}
+         'sup': 'سرپرست', 'off': 'مسئول آزمون', 'an': 'کارشناس', 'adm': 'مدیر کل'}
+
+# قابلیت‌های قابل تعریف برای هر نقش (RBAC)
+PERM_GROUPS = [
+    ('requests', 'درخواست‌ها', [
+        ('request.create', 'ثبت درخواست جدید', 'ثبت پیش‌نویس و ارسال درخواست'),
+        ('request.view_own', 'مشاهده درخواست‌های خود', 'فقط درخواست‌هایی که خودش ثبت کرده'),
+        ('request.view_all', 'مشاهده همه درخواست‌ها', 'دسترسی به کارتابل کامل'),
+        ('request.view_assigned', 'مشاهده موارد ارجاع‌شده', 'فقط موارد ارجاع‌شده به این کاربر'),
+        ('request.edit', 'ویرایش درخواست', 'ویرایش پیش‌نویس یا درخواست پیش از ارجاع'),
+        ('request.external', 'ثبت مشتری خارج از سامانه', 'ایجاد درخواست برای مشتری بدون حساب'),
+        ('request.reject', 'رد نتیجه / درخواست تکرار', 'بازگرداندن نتیجه برای اصلاح'),
+        ('request.approve', 'تایید نتیجه و بایگانی', 'تایید نهایی از سوی مشتری'),
+    ]),
+    ('workflow', 'گردش کار و نتایج', [
+        ('workflow.refer', 'ارجاع به مسئول آزمون', 'بررسی سرپرست، ارجاع و عودت'),
+        ('workflow.assign', 'ارجاع به کارشناس', 'تایید تحویل نمونه و انتخاب کارشناس'),
+        ('result.enter', 'ثبت و ویرایش نتیجه', 'ثبت داده خام و نتیجه محاسبه‌شده'),
+        ('result.review', 'بررسی و ویرایش نتیجه', 'تایید/رد نتیجه در مراحل ۵ و ۶'),
+    ]),
+    ('manage', 'مدیریت سامانه', [
+        ('users.manage', 'مدیریت کاربران', 'ایجاد، ویرایش و حذف حساب‌ها'),
+        ('roles.manage', 'تعریف نقش و دسترسی', 'ساخت نقش جدید و تعیین سطح دسترسی'),
+        ('catalog.manage', 'تعریف آزمون‌ها', 'مدیریت کاتالوگ آزمون و پارامترها'),
+        ('invoices.manage', 'صدور و ویرایش پیش‌فاکتور', 'ثبت و تغییر وضعیت صورتحساب'),
+    ]),
+    ('finance', 'مالی، خروجی و ارتباطات', [
+        ('invoices.view', 'مشاهده پیش‌فاکتورها', 'دیدن صورت‌حساب‌های مجاز'),
+        ('export.data', 'خروجی اکسل و CSV', 'دریافت خروجی داده‌ها'),
+        ('print.report', 'گزارش چاپی', 'چاپ گزارش نتیجه آزمون'),
+        ('files.upload', 'بارگذاری پیوست', 'افزودن فایل به درخواست'),
+        ('files.delete', 'حذف پیوست', 'حذف فایل‌های بارگذاری‌شده'),
+        ('messages.send', 'ارسال پیام', 'گفتگو با تیم آزمایشگاه'),
+        ('messages.internal', 'یادداشت داخلی', 'پیام مخفی از مشتری'),
+    ]),
+]
+PERM_LABELS = {k: label for _, _, items in PERM_GROUPS for k, label, _ in items}
+PERM_KEYS = list(PERM_LABELS)
+
+
+def _perms(*on):
+    return {k: (k in on) for k in PERM_KEYS}
+
+
+DEFAULT_PERMS = {
+    'adm': _perms(*PERM_KEYS),
+    'sup': _perms('request.view_all', 'request.edit', 'request.external',
+                  'workflow.refer', 'result.review', 'catalog.manage',
+                  'invoices.manage', 'invoices.view', 'export.data', 'print.report',
+                  'files.upload', 'files.delete', 'messages.send', 'messages.internal'),
+    'off': _perms('request.view_all', 'workflow.assign', 'result.review',
+                  'export.data', 'print.report', 'files.upload', 'files.delete',
+                  'messages.send', 'messages.internal'),
+    'an': _perms('request.view_assigned', 'result.enter', 'print.report',
+                 'files.upload', 'messages.send'),
+    'qc': _perms('request.create', 'request.view_own', 'request.edit', 'request.reject',
+                 'request.approve', 'invoices.view', 'export.data', 'print.report',
+                 'files.upload', 'messages.send'),
+    'rd': _perms('request.create', 'request.view_own', 'request.edit', 'request.reject',
+                 'request.approve', 'invoices.view', 'export.data', 'print.report',
+                 'files.upload', 'messages.send'),
+    'se': _perms('request.create', 'request.view_own', 'request.edit', 'request.reject',
+                 'request.approve', 'invoices.view', 'export.data', 'print.report',
+                 'files.upload', 'messages.send'),
+}
 STEPS = ['ثبت درخواست', 'بررسی سرپرست', 'ارجاع به کارشناس', 'ثبت نتیجه',
          'بررسی مسئول آزمون', 'بررسی سرپرست', 'مشاهده نتیجه']
 STN = {
@@ -116,7 +181,16 @@ DEFAULT_SALONS = ['سالن ۱', 'سالن ۲', 'سالن ۳']
 DEFAULT_GRADES = ['درجه ۱', 'درجه ۲', 'درجه ۳', 'A', 'B', 'C']
 DEFAULT_MATERIALS = ['پیگمنت', 'رزین', 'حلال', 'افزودنی', 'فیلر', 'کائوچو', 'روغن']
 DEFAULT_USERS = [
-    ('admin', 'سرپرست آزمایشگاه', 'sup'),
+    ('admin', 'مدیر کل سامانه', 'adm'),
+]
+DEFAULT_ROLES = [
+    ('adm', 'مدیر کل', 'adm'),
+    ('sup', 'سرپرست', 'sup'),
+    ('off', 'مسئول آزمون', 'off'),
+    ('an', 'کارشناس', 'an'),
+    ('qc', 'QC', 'qc'),
+    ('rd', 'R&D', 'rd'),
+    ('se', 'مهندسی فروش', 'se'),
 ]
 TR = {
     'cust': {('draft', 'draft'), ('draft', 'sup'), ('sup', 'sup'), ('sup', 'draft'),
@@ -126,6 +200,8 @@ TR = {
     'off': {('off', 'an'), ('off', 'draft'), ('off', 'sup'), ('offR', 'supR'), ('offR', 'an')},
     'an': {('an', 'offR')},
 }
+# مدیر کل برای رفع نیازهای عملیاتی می‌تواند همه گذارهای مجاز را انجام دهد
+TR['adm'] = set().union(*TR.values())
 ALLOWED_EXT = {'.pdf', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.tif', '.tiff',
                '.xls', '.xlsx', '.doc', '.docx', '.csv', '.txt', '.zip', '.rar', '.7z'}
 FILE_MAX = MAX_FILE_MB * 1024 * 1024
@@ -159,7 +235,12 @@ def init():
     con.executescript('''
     create table if not exists users(
         u text primary key, name text not null, email text default '', role text not null,
-        h text not null, must int default 0, active int default 1, created_at text
+        h text not null, must int default 0, active int default 1, created_at text,
+        perms text default '{}'
+    );
+    create table if not exists roles(
+        key text primary key, name text not null, base text not null,
+        perms text not null default '{}', system integer default 0, created_at text
     );
     create table if not exists requests(
         id integer primary key autoincrement, by text not null, st text not null, data text not null,
@@ -219,17 +300,47 @@ def init():
         con.execute('alter table invoices add column archived text')
     con.execute('create index if not exists ix_req_reqno on requests(req_no)')
     user_cols = {r[1] for r in con.execute('PRAGMA table_info(users)').fetchall()}
-    for k, typ in {'active': 'integer default 1', 'created_at': 'text'}.items():
+    for k, typ in {'active': 'integer default 1', 'created_at': 'text',
+                   'perms': "text default '{}'"}.items():
         if k not in user_cols:
             con.execute(f'alter table users add column {k} {typ}')
 
+    # نقش‌های پیش‌فرض (در پایگاه‌داده‌های قدیمی فقط نقش‌های جدید اضافه می‌شوند)
+    for key, name, base in DEFAULT_ROLES:
+        row = con.execute('select perms from roles where key=?', (key,)).fetchone()
+        if not row:
+            con.execute('insert into roles(key,name,base,perms,system,created_at) values(?,?,?,?,1,?)',
+                        (key, name, base, json.dumps(DEFAULT_PERMS[base], ensure_ascii=False), now()))
+        elif not row['perms'] or row['perms'] == '{}':
+            con.execute('update roles set perms=? where key=?',
+                        (json.dumps(DEFAULT_PERMS[base], ensure_ascii=False), key))
+
     if not con.execute('select 1 from users').fetchone():
         for u, name, role in DEFAULT_USERS:
-            pw = os.environ.get('ADMIN_PASSWORD') or secrets.token_urlsafe(10)
-            con.execute('insert into users(u,name,email,role,h,must,active,created_at) values(?,?,?,?,?,?,?,?)',
+            pw = os.environ.get('ADMIN_PASSWORD') or 'admin'
+            con.execute('insert into users(u,name,email,role,h,must,active,created_at,perms) values(?,?,?,?,?,?,?,?,?)',
                         (u, name, os.environ.get('ADMIN_EMAIL', ''), role,
-                         generate_password_hash(pw), 1, 1, now()))
+                         generate_password_hash(pw), 1, 1, now(), '{}'))
             print(f'*** First run: user "{u}", temporary password: {pw} (must be changed at first login)')
+
+    # ارتقای نصب‌های قدیمی: حساب admin به «مدیر کل» تبدیل می‌شود
+    if not con.execute("select 1 from users where role='adm'").fetchone():
+        row = con.execute("select 1 from users where u='admin'").fetchone()
+        if row:
+            con.execute("update users set role='adm', h=?, must=0, active=1, perms='{}' where u='admin'",
+                        (generate_password_hash('admin'),))
+            print('*** Account "admin" upgraded to master administrator; password: admin')
+        else:
+            con.execute('insert into users(u,name,email,role,h,must,active,created_at,perms) values(?,?,?,?,?,?,?,?,?)',
+                        ('admin', 'مدیر کل سامانه', os.environ.get('ADMIN_EMAIL', ''), 'adm',
+                         generate_password_hash('admin'), 0, 1, now(), '{}'))
+        # اگر سرپرست فعالی وجود ندارد، یک سرپرست پیش‌فرض برای ادامه گردش کار ساخته شود
+        if not con.execute("select 1 from users where role='sup' and active=1").fetchone():
+            supw = os.environ.get('SUPERVISOR_PASSWORD') or 'supervisor'
+            con.execute('insert into users(u,name,email,role,h,must,active,created_at,perms) values(?,?,?,?,?,?,?,?,?)',
+                        ('supervisor', 'سرپرست آزمایشگاه', '', 'sup',
+                         generate_password_hash(supw), 1, 1, now(), '{}'))
+            print(f'*** First-run supervisor user "supervisor", temporary password: {supw}')
 
     if not con.execute("select 1 from kv where k='cat'").fetchone():
         con.execute("insert into kv values('cat',?)", (json.dumps(DEFAULT_CAT, ensure_ascii=False),))
@@ -448,8 +559,101 @@ def as_float(v, default=None):
         return default
 
 
+def _json_dict(v):
+    try:
+        d = json.loads(v or '{}')
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def role_row(key):
+    return db().execute('select * from roles where key=?', (key,)).fetchone()
+
+
+def role_name(key):
+    r = role_row(key)
+    return (r['name'] if r else None) or LABEL.get(key) or key
+
+
+def base_of(u):
+    key = u['role'] if not isinstance(u, dict) else u.get('role')
+    r = role_row(key)
+    if r and r['base'] in BASE_ROLES:
+        return r['base']
+    return key if key in BASE_ROLES else 'qc'
+
+
+def role_perms(key):
+    r = role_row(key)
+    stored = _json_dict(r['perms']) if r else {}
+    base = (r['base'] if r else key)
+    defaults = DEFAULT_PERMS.get(base, {})
+    return {k: bool(stored.get(k, defaults.get(k, False))) for k in PERM_KEYS}
+
+
+def effective_perms(u):
+    p = role_perms(u['role'])
+    try:
+        ov = _json_dict(u['perms'])
+    except Exception:
+        ov = {}
+    for k, v in ov.items():
+        if k in p:
+            p[k] = bool(v)
+    return p
+
+
+def has_perm(u, key):
+    cached = getattr(g, '_perms', None)
+    if cached is None:
+        cached = effective_perms(u)
+        try:
+            g._perms = cached
+        except Exception:
+            pass
+    return bool(cached.get(key))
+
+
+def require_perm(*keys):
+    if not hasattr(g, 'u') or g.u is None:
+        return err('ابتدا وارد شوید', 401)
+    if not all(has_perm(g.u, k) for k in keys):
+        return err('دسترسی ندارید', 403)
+    return None
+
+
+def require_any_perm(*keys):
+    if not hasattr(g, 'u') or g.u is None:
+        return err('ابتدا وارد شوید', 401)
+    if not any(has_perm(g.u, k) for k in keys):
+        return err('دسترسی ندارید', 403)
+    return None
+
+
+def roles_map():
+    rows = db().execute('select key,name,base from roles order by system desc,name').fetchall()
+    return {r['key']: {'name': r['name'], 'base': r['base']} for r in rows}
+
+
+def rename_user(old, new):
+    """تغییر نام کاربری همراه با به‌روزرسانی همه ارجاع‌ها."""
+    db().execute('update requests set by=? where by=?', (new, old))
+    db().execute('update requests set analyst_user=? where analyst_user=?', (new, old))
+    db().execute('update events set actor=? where actor=?', (new, old))
+    db().execute('update files set by=? where by=?', (new, old))
+    db().execute('update messages set author=? where author=?', (new, old))
+    db().execute('update notifications set user=? where user=?', (new, old))
+    db().execute('update users set u=? where u=?', (new, old))
+
+
 def pub(u):
+    try:
+        ov = _json_dict(u['perms'])
+    except Exception:
+        ov = {}
     return {'u': u['u'], 'name': u['name'], 'email': u['email'], 'role': u['role'],
+            'base': base_of(u), 'perms': effective_perms(u), 'overrides': ov,
             'must_change': bool(u['must']), 'active': bool(u['active']),
             'created_at': u['created_at']}
 
@@ -590,14 +794,22 @@ def notify(usernames, text, rid=None, exclude=None):
     db().commit()
 
 
-def role_users(role):
-    return [r['u'] for r in db().execute('select u from users where role=? and active=1', (role,)).fetchall()]
+def role_users(base):
+    """کاربران فعالی که نقششان از این پایه ارث می‌برد (شامل نقش‌های سفارشی)."""
+    bases = (base, 'adm') if base == 'sup' else (base,)
+    marks = ','.join('?' * len(bases))
+    return [r['u'] for r in db().execute(
+        f'select users.u from users join roles on roles.key=users.role '
+        f'where roles.base in ({marks}) and users.active=1', bases).fetchall()]
 
 
 def analyst_username(name):
     if not name:
         return None
-    r = db().execute("select u from users where role='an' and active=1 and name=? order by u", (name,)).fetchone()
+    r = db().execute(
+        "select users.u from users join roles on roles.key=users.role "
+        "where roles.base='an' and users.active=1 and users.name=? order by users.u",
+        (name,)).fetchone()
     return r['u'] if r else None
 
 
@@ -745,7 +957,7 @@ def register():
     db().commit()
     mail_to(em, 'ثبت‌نام در سامانه آزمایشگاه کیمیاآران',
             f'{name} عزیز،\nحساب شما با نام کاربری «{u}» ساخته شد.\nدر صورت فراموشی رمز از گزینه «فراموشی رمز» استفاده کنید.\n{PUBLIC_URL}')
-    notify(role_users('sup'), f'مشتری جدیدی ثبت‌نام کرد: {name} ({LABEL[role]})')
+    notify(role_users('sup'), f'مشتری جدیدی ثبت‌نام کرد: {name} ({role_name(role)})')
     return jsonify(ok=True)
 
 
@@ -778,7 +990,8 @@ def whoami():
     u = me()
     if not u:
         return jsonify(user=None)
-    return jsonify(user=pub(u), csrf=csrf_token())
+    return jsonify(user=pub(u), csrf=csrf_token(), roles=roles_map(),
+                   roleLabels={**LABEL, **{k: v['name'] for k, v in roles_map().items()}})
 
 
 @app.post('/api/password')
@@ -817,22 +1030,34 @@ def profile():
     d = jbody()
     name = s(d.get('name'), 120).strip()
     em = s(d.get('email'), 200).strip()
+    new_u = s(d.get('u'), 32).strip()
     if not name:
         return err('نام الزامی است')
     if em and not valid_email(em):
         return err('ایمیل معتبر نیست')
-    db().execute('update users set name=?,email=? where u=?', (name, em, g.u['u']))
+    old_u = g.u['u']
+    if new_u and new_u != old_u:
+        if not re.fullmatch(r'[A-Za-z0-9_.-]{3,32}', new_u):
+            return err('نام کاربری باید ۳ تا ۳۲ کاراکتر انگلیسی/عدد باشد')
+        if not d.get('old') or not check_password_hash(g.u['h'], str(d.get('old', ''))):
+            return err('برای تغییر نام کاربری، رمز عبور فعلی را وارد کنید')
+        if db().execute('select 1 from users where u=?', (new_u,)).fetchone():
+            return err('این نام کاربری قبلاً استفاده شده است')
+        rename_user(old_u, new_u)
+        session['u'] = new_u
+        old_u = new_u
+    db().execute('update users set name=?,email=? where u=?', (name, em, old_u))
     db().commit()
-    row = db().execute('select * from users where u=?', (g.u['u'],)).fetchone()
+    row = db().execute('select * from users where u=?', (old_u,)).fetchone()
     return jsonify(ok=True, user=pub(row))
 
 
 # ---------------------------------------------------------------------------
-# کاربران (سرپرست)
+# کاربران و نقش‌ها (مدیر سامانه)
 # ---------------------------------------------------------------------------
 @app.get('/api/users')
 def users_list():
-    e = require('sup')
+    e = require_perm('users.manage')
     if e:
         return e
     rows = db().execute('select * from users order by role,u').fetchall()
@@ -841,42 +1066,169 @@ def users_list():
 
 @app.get('/api/analysts')
 def analysts():
-    e = require('sup', 'off')
+    e = require_any_perm('workflow.assign', 'workflow.refer', 'users.manage', 'request.view_all')
     if e:
         return e
-    rows = db().execute("select u,name from users where role='an' and active=1 order by name").fetchall()
+    rows = db().execute(
+        "select users.u,users.name from users join roles on roles.key=users.role "
+        "where roles.base='an' and users.active=1 order by users.name").fetchall()
     return jsonify(items=[{'u': r['u'], 'name': r['name']} for r in rows])
+
+
+@app.get('/api/permissions')
+def permissions_meta():
+    e = require_any_perm('roles.manage', 'users.manage')
+    if e:
+        return e
+    groups = [{'key': gk, 'label': gl,
+               'items': [{'key': k, 'label': lb, 'hint': hh} for k, lb, hh in items]}
+              for gk, gl, items in PERM_GROUPS]
+    return jsonify(groups=groups, keys=PERM_KEYS, labels=PERM_LABELS,
+                   bases=[{'key': b, 'label': LABEL[b]} for b in BASE_ROLES],
+                   defaults=DEFAULT_PERMS)
+
+
+@app.get('/api/roles')
+def roles_list():
+    e = require_any_perm('roles.manage', 'users.manage')
+    if e:
+        return e
+    rows = db().execute(
+        'select roles.*, (select count(*) from users where users.role=roles.key) users '
+        'from roles order by roles.system desc, roles.name').fetchall()
+    out = []
+    for r in rows:
+        out.append({'key': r['key'], 'name': r['name'], 'base': r['base'],
+                    'perms': role_perms(r['key']), 'system': bool(r['system']),
+                    'users': r['users']})
+    return jsonify(items=out)
+
+
+@app.post('/api/roles')
+def role_add():
+    e = require_perm('roles.manage')
+    if e:
+        return e
+    d = jbody()
+    key = s(d.get('key'), 32).strip().lower()
+    name = s(d.get('name'), 80).strip()
+    base = s(d.get('base'), 16).strip()
+    if not re.fullmatch(r'[a-z][a-z0-9_-]{1,31}', key):
+        return err('کلید نقش باید با حرف انگلیسی شروع شود و شامل حروف/عدد/خط تیره باشد')
+    if not name:
+        return err('نام نقش الزامی است')
+    if base not in BASE_ROLES:
+        return err('نوع پایه نقش نامعتبر است')
+    if role_row(key):
+        return err('این کلید نقش قبلاً استفاده شده است')
+    perms = DEFAULT_PERMS.get(base, {}).copy()
+    given = d.get('perms')
+    if isinstance(given, dict):
+        for k in PERM_KEYS:
+            if k in given:
+                perms[k] = bool(given[k])
+    db().execute('insert into roles(key,name,base,perms,system,created_at) values(?,?,?,?,0,?)',
+                 (key, name, base, json.dumps(perms, ensure_ascii=False), now()))
+    db().commit()
+    return jsonify(ok=True, key=key)
+
+
+@app.put('/api/roles/<key>')
+def role_update(key):
+    e = require_perm('roles.manage')
+    if e:
+        return e
+    r = role_row(key)
+    if not r:
+        return err('نقش یافت نشد', 404)
+    d = jbody()
+    name = s(d.get('name', r['name']), 80).strip()
+    base = s(d.get('base', r['base']), 16).strip()
+    if not name:
+        return err('نام نقش الزامی است')
+    if base not in BASE_ROLES:
+        return err('نوع پایه نقش نامعتبر است')
+    if r['system'] and base != r['base']:
+        return err('نوع پایه نقش‌های پیش‌فرض قابل تغییر نیست')
+    perms = role_perms(key)
+    given = d.get('perms')
+    if isinstance(given, dict):
+        for k in PERM_KEYS:
+            if k in given:
+                perms[k] = bool(given[k])
+    if key == 'adm':
+        perms['users.manage'] = True
+        perms['roles.manage'] = True
+    db().execute('update roles set name=?,base=?,perms=? where key=?',
+                 (name, base, json.dumps(perms, ensure_ascii=False), key))
+    db().commit()
+    return jsonify(ok=True)
+
+
+@app.delete('/api/roles/<key>')
+def role_delete(key):
+    e = require_perm('roles.manage')
+    if e:
+        return e
+    r = role_row(key)
+    if not r:
+        return err('نقش یافت نشد', 404)
+    if r['system']:
+        return err('نقش‌های پیش‌فرض قابل حذف نیستند')
+    if key == g.u['role']:
+        return err('نقش حساب خودتان را نمی‌توانید حذف کنید')
+    cnt = db().execute('select count(*) c from users where role=?', (key,)).fetchone()['c']
+    if cnt:
+        return err('این نقش به %d کاربر اختصاص دارد؛ ابتدا نقش آن‌ها را تغییر دهید' % cnt)
+    db().execute('delete from roles where key=?', (key,))
+    db().commit()
+    return jsonify(ok=True)
 
 
 @app.post('/api/users')
 def user_add():
-    e = require('sup')
+    e = require_perm('users.manage')
     if e:
         return e
     d = jbody()
     u = s(d.get('u'), 32).strip()
     name = s(d.get('name'), 120).strip()
     em = s(d.get('email'), 200).strip()
-    role = d.get('role')
-    if role not in ALL_ROLES or not name or not re.fullmatch(r'[A-Za-z0-9_.-]{3,32}', u):
-        return err('مشخصات نامعتبر (نام کاربری انگلیسی ۳ تا ۳۲ کاراکتر)')
+    role = s(d.get('role'), 64).strip()
+    if not role_row(role) or not name or not re.fullmatch(r'[A-Za-z0-9_.-]{3,32}', u):
+        return err('مشخصات نامعتبر (نقش موجود و نام کاربری انگلیسی ۳ تا ۳۲ کاراکتر)')
     if em and not valid_email(em):
         return err('ایمیل معتبر نیست')
     if not okpw(d.get('p')):
         return err('رمز اولیه حداقل ۸ کاراکتر باشد')
     if db().execute('select 1 from users where u=? or name=?', (u, name)).fetchone():
         return err('نام یا نام کاربری تکراری است')
-    db().execute('insert into users(u,name,email,role,h,must,active,created_at) values(?,?,?,?,?,1,1,?)',
-                 (u, name, em, role, generate_password_hash(d['p']), now()))
+    ov = {}
+    given = d.get('perms')
+    if isinstance(given, dict):
+        ov = {k: bool(given[k]) for k in PERM_KEYS if k in given}
+    db().execute('insert into users(u,name,email,role,h,must,active,created_at,perms) values(?,?,?,?,?,1,1,?,?)',
+                 (u, name, em, role, generate_password_hash(d['p']), now(),
+                  json.dumps(ov, ensure_ascii=False)))
     db().commit()
     mail_to(em, 'حساب شما در سامانه آزمایشگاه کیمیاآران',
-            f'{name} عزیز،\nنام کاربری: {u}\nرمز موقت: {d["p"]}\nنقش: {LABEL[role]}\nپس از اولین ورود باید رمز جدید تعیین کنید.\n{PUBLIC_URL}')
+            f'{name} عزیز،\nنام کاربری: {u}\nرمز موقت: {d["p"]}\nنقش: {role_name(role)}\nپس از اولین ورود باید رمز جدید تعیین کنید.\n{PUBLIC_URL}')
     return jsonify(ok=True)
+
+
+def _active_perm_count(perm, exclude=None):
+    n = 0
+    for r in db().execute('select * from users where active=1').fetchall():
+        if exclude and r['u'] == exclude:
+            continue
+        if effective_perms(r).get(perm):
+            n += 1
+    return n
 
 
 @app.put('/api/users/<u>')
 def user_update(u):
-    e = require('sup')
+    e = require_perm('users.manage')
     if e:
         return e
     row = db().execute('select * from users where u=?', (u,)).fetchone()
@@ -885,24 +1237,53 @@ def user_update(u):
     d = jbody()
     name = s(d.get('name', row['name']), 120).strip()
     em = s(d.get('email', row['email']), 200).strip()
-    role = d.get('role', row['role'])
+    role = s(d.get('role', row['role']), 64).strip()
     active = 1 if d.get('active', row['active']) else 0
+    new_u = s(d.get('new_u'), 32).strip() or u
     if not name:
         return err('نام الزامی است')
     if em and not valid_email(em):
         return err('ایمیل معتبر نیست')
-    if role not in ALL_ROLES:
+    if not role_row(role):
         return err('نقش نامعتبر است')
-    if u == g.u['u'] and (role != 'sup' or not active):
+    if u == g.u['u'] and (role != row['role'] or not active):
         return err('نمی‌توانید نقش یا فعال‌بودن حساب خودتان را تغییر دهید')
-    if row['role'] == 'sup' and (role != 'sup' or not active):
-        cnt = db().execute("select count(*) c from users where role='sup' and active=1").fetchone()['c']
-        if cnt <= 1:
-            return err('حداقل یک سرپرست فعال باید باقی بماند')
+    if u == g.u['u'] and 'perms' in d:
+        return err('دسترسی‌های اختصاصی حساب خودتان را از این بخش تغییر ندهید')
+    if new_u != u:
+        if not re.fullmatch(r'[A-Za-z0-9_.-]{3,32}', new_u):
+            return err('نام کاربری باید ۳ تا ۳۲ کاراکتر انگلیسی/عدد باشد')
+        if db().execute('select 1 from users where u=?', (new_u,)).fetchone():
+            return err('این نام کاربری قبلاً استفاده شده است')
     if db().execute('select 1 from users where name=? and u<>?', (name, u)).fetchone():
         return err('این نام قبلاً استفاده شده است')
-    db().execute('update users set name=?,email=?,role=?,active=? where u=?',
-                 (name, em, role, active, u))
+
+    # پیش‌بینی دسترسی بعد از تغییر و جلوگیری از قفل‌شدن سامانه
+    ov = _json_dict(row['perms'])
+    if isinstance(d.get('perms'), dict):
+        ov = {k: bool(d['perms'][k]) for k in PERM_KEYS if k in d['perms']}
+    new_perms = role_perms(role) if active else {k: False for k in PERM_KEYS}
+    for k, v in ov.items():
+        if k in new_perms and active:
+            new_perms[k] = bool(v)
+    for p in ('users.manage', 'roles.manage'):
+        if effective_perms(row).get(p) and not new_perms.get(p):
+            if _active_perm_count(p, exclude=u) <= 0:
+                return err('حداقل یک کاربر فعال با دسترسی مدیریت باید باقی بماند')
+    if role == 'sup' and (row['role'] != 'sup' or not active):
+        cnt = db().execute("select count(*) c from users join roles on roles.key=users.role "
+                           "where roles.base='sup' and users.active=1 and users.u<>?",
+                           (u,)).fetchone()['c']
+        if cnt <= 0:
+            return err('حداقل یک سرپرست فعال باید باقی بماند')
+
+    if new_u != u:
+        rename_user(u, new_u)
+        if u == g.u['u']:
+            session['u'] = new_u
+        u = new_u
+    db().execute('update users set name=?,email=?,role=?,active=?,perms=? where u=?',
+                 (name, em, role, active, json.dumps(ov, ensure_ascii=False), u))
     p = d.get('p')
     if p:
         if not okpw(p):
@@ -917,7 +1298,7 @@ def user_update(u):
 
 @app.delete('/api/users/<u>')
 def user_delete(u):
-    e = require('sup')
+    e = require_perm('users.manage')
     if e:
         return e
     if u == g.u['u']:
@@ -925,6 +1306,11 @@ def user_delete(u):
     row = db().execute('select * from users where u=?', (u,)).fetchone()
     if not row:
         return err('کاربر یافت نشد', 404)
+    if row['active']:
+        ef = effective_perms(row)
+        for p in ('users.manage', 'roles.manage'):
+            if ef.get(p) and _active_perm_count(p, exclude=u) <= 0:
+                return err('حداقل یک کاربر فعال با دسترسی مدیریت باید باقی بماند')
     if row['role'] == 'sup':
         cnt = db().execute("select count(*) c from users where role='sup' and active=1").fetchone()['c']
         if cnt <= 1:
@@ -949,7 +1335,7 @@ def cat_get():
 
 @app.put('/api/catalog')
 def cat_put():
-    e = require('sup')
+    e = require_perm('catalog.manage')
     if e:
         return e
     items = jbody().get('items')
@@ -1026,11 +1412,19 @@ def clean(d, keys):
 
 
 def scope_for(u):
-    if u['role'] in CUST:
-        return 'by=?', [u['u']]
-    if u['role'] == 'an':
-        return "(analyst_user=? OR (COALESCE(analyst_user,'')='' AND analyst=?))", [u['u'], u['name']]
-    return '1=1', []
+    ef = effective_perms(u)
+    if ef.get('request.view_all'):
+        return '1=1', []
+    conds, ps = [], []
+    if ef.get('request.view_own'):
+        conds.append('by=?')
+        ps.append(u['u'])
+    if ef.get('request.view_assigned'):
+        conds.append("(analyst_user=? OR (COALESCE(analyst_user,'')='' AND analyst=?))")
+        ps += [u['u'], u['name']]
+    if not conds:
+        return '1=0', []
+    return '(' + ' OR '.join(conds) + ')', ps
 
 
 def batch_full(x):
@@ -1086,11 +1480,12 @@ def get_request(i):
 
 
 def can_view(u, r):
-    if u['role'] in ('sup', 'off'):
+    ef = effective_perms(u)
+    if ef.get('request.view_all'):
         return True
-    if u['role'] in CUST:
-        return r['by'] == u['u']
-    if u['role'] == 'an':
+    if ef.get('request.view_own') and r['by'] == u['u']:
+        return True
+    if ef.get('request.view_assigned'):
         return (r['analyst_user'] == u['u']) or (
             not r['analyst_user'] and r['analyst'] == u['name'])
     return False
@@ -1112,7 +1507,7 @@ def build_filters(u, args):
         if q.isdigit():
             sub += ' OR id=?'
             pp.append(int(q))
-        internal = 0 if u['role'] in CUST else 1
+        internal = 1 if has_perm(u, 'messages.internal') else 0
         sub += f" OR id IN (SELECT request_id FROM events WHERE detail LIKE ? ESCAPE '\\' OR action LIKE ? ESCAPE '\\')"
         pp += [lp, lp]
         sub += f" OR id IN (SELECT request_id FROM messages WHERE internal<=? AND text LIKE ? ESCAPE '\\')"
@@ -1174,11 +1569,12 @@ def rq_get(i):
         return err('دسترسی ندارید', 403)
     x = item(r)
     ev = db().execute('select * from events where request_id=? order by id', (i,)).fetchall()
-    events = [{'id': e['id'], 'actor': e['actor'], 'role': e['role'], 'action': e['action'],
+    events = [{'id': e['id'], 'actor': e['actor'], 'role': e['role'],
+               'roleName': role_name(e['role']), 'action': e['action'],
                'detail': e['detail'], 'at': e['at']} for e in ev]
     mq = 'select * from messages where request_id=?'
     mp = [i]
-    if u['role'] in CUST:
+    if not has_perm(u, 'messages.internal'):
         mq += ' and internal=0'
     mq += ' order by id'
     msgs = [{'id': m['id'], 'author': m['author'], 'role': m['role'], 'text': m['text'],
@@ -1188,7 +1584,7 @@ def rq_get(i):
               'by': f['by'], 'at': f['created_at']}
              for f in db().execute('select * from files where request_id=? order by id desc', (i,)).fetchall()]
     inv = []
-    if u['role'] == 'sup' or (u['role'] in CUST and r['by'] == u['u']):
+    if has_perm(u, 'invoices.view') and can_view(u, r):
         inv = [dict(v) for v in db().execute('select * from invoices where request_id=? order by id desc', (i,)).fetchall()]
     return jsonify(request=x, events=events, messages=msgs, files=files, invoices=inv)
 
@@ -1199,7 +1595,10 @@ def rq_new():
     d = jbody()
     st = d.get('st')
     role = u['role']
-    if role in CUST:
+    base = base_of(u)
+    if base in CUST:
+        if not has_perm(u, 'request.create'):
+            return err('اجازه ثبت درخواست برای نقش شما تعریف نشده است', 403)
         if st not in ('draft', 'sup'):
             return err('وضعیت نامعتبر')
         data = clean(d, CF)
@@ -1208,7 +1607,7 @@ def rq_new():
         data['byName'] = u['name']
         data['customer'] = data.get('customer') or u['name']
         by = u['u']
-    elif role == 'sup':
+    elif has_perm(u, 'request.external'):
         data = clean(d, SUP_EXT_FIELDS)
         ext = s(d.get('ext') or d.get('customer'), 200).strip()
         if not ext:
@@ -1223,12 +1622,12 @@ def rq_new():
         return err('بچ نامبر الزامی است')
     if not s(data.get('test'), 200).strip():
         return err('نام آزمون الزامی است')
-    if role == 'se' and st == 'sup' and not s(data.get('req_no'), 100).strip():
+    if base == 'se' and st == 'sup' and not s(data.get('req_no'), 100).strip():
         return err('شماره درخواست واحد مهندسی فروش الزامی است')
     data = apply_test_snapshot(data)
     ts = now()
     data['date'] = ts
-    data['log'] = [f'{ts} — ثبت درخواست ({LABEL[role]}: {u["name"]})']
+    data['log'] = [f'{ts} — ثبت درخواست ({role_name(role)}: {u["name"]})']
     cur = db().execute(
         '''insert into requests(by,st,data,batch,test,customer_name,analyst,analyst_user,prio,
            req_no,has_result,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?,0,?,?)''',
@@ -1237,7 +1636,7 @@ def rq_new():
          s(data.get('req_no'), 100), ts, ts))
     rid = cur.lastrowid
     add_event(rid, u['u'], role, 'ثبت درخواست', f'وضعیت: {STN[st]}')
-    if role == 'sup':
+    if has_perm(u, 'invoices.manage'):
         amount = as_float(d.get('amount'), 0) or 0
         if amount > 0:
             ic = db().execute('insert into invoices(request_id,customer,amount,status,note,created_at) values(?,?,?,?,?,?)',
@@ -1276,10 +1675,14 @@ def rq_update(i):
         return err('دسترسی ندارید', 403)
     x = item(r)
     fr = r['st']
-    role = 'cust' if u['role'] in CUST else u['role']
+    base = base_of(u)
+    role = 'cust' if base in CUST else base
+    if role == 'adm':
+        role = {'sup': 'sup', 'off': 'off', 'an': 'an', 'offR': 'off',
+                'supR': 'sup', 'draft': 'cust', 'cust': 'cust'}.get(fr, 'sup')
     if to not in STN:
         return err('وضعیت مقصد نامعتبر است')
-    if (fr, to) not in TR[role]:
+    if (fr, to) not in TR.get(role, set()):
         return err('این تغییر وضعیت برای نقش شما مجاز نیست', 403)
     if role == 'cust' and x['by'] != u['u']:
         return err('دسترسی ندارید', 403)
@@ -1321,6 +1724,8 @@ def rq_update(i):
             return None
 
     if role == 'cust' and fr in ('draft', 'sup') and to in ('draft', 'sup'):
+        if not has_perm(u, 'request.edit'):
+            return err('اجازه ویرایش درخواست برای نقش شما تعریف نشده است', 403)
         upd = clean(f, CF)
         upd['kind'] = upd.get('kind') if upd.get('kind') in ('محصولات', 'مواد اولیه') else x.get('kind', 'محصولات')
         if upd.get('prio') not in (None, *PRIORITIES):
@@ -1336,13 +1741,19 @@ def rq_update(i):
             upd[k] = snap.get(k)
         action = 'ویرایش درخواست' if to == fr else ('ارسال به سرپرست' if to == 'sup' else 'ذخیره پیش‌نویس')
     elif role == 'cust' and (fr, to) == ('cust', 'sup'):
+        if not has_perm(u, 'request.reject'):
+            return err('اجازه رد نتیجه برای نقش شما تعریف نشده است', 403)
         clear_result(x, 'رد نتیجه توسط مشتری')
         # درخواست تکرار با اولویت فوری در رأس کارتابل سرپرست قرار می‌گیرد
         upd = {'repeat': True, 'res': None, 'prio': 'فوری'}
         action = 'رد نتیجه و درخواست تکرار (فوری)'
     elif role == 'cust' and (fr, to) == ('cust', 'done'):
+        if not has_perm(u, 'request.approve'):
+            return err('اجازه تایید نتیجه برای نقش شما تعریف نشده است', 403)
         action = 'تایید نتیجه و بایگانی'
     elif role == 'sup' and fr == 'sup':
+        if not has_perm(u, 'workflow.refer'):
+            return err('اجازه بررسی و ارجاع برای نقش شما تعریف نشده است', 403)
         # سرپرست تا قبل از ارجاع، دسترسی کامل ویرایش دارد
         upd = clean(f, CF + ['snote'])
         if upd.get('prio') not in (None, *PRIORITIES):
@@ -1359,6 +1770,8 @@ def rq_update(i):
         action = ('ارجاع به مسئول آزمون' if to == 'off'
                   else 'ذخیره ویرایش درخواست' if to == 'sup' else 'عودت به مشتری')
     elif role == 'off' and fr == 'off':
+        if not has_perm(u, 'workflow.assign'):
+            return err('اجازه ارجاع به کارشناس برای نقش شما تعریف نشده است', 403)
         delivery = s(f.get('delivery'), 50) or 'تایید'
         if to == 'an' and delivery == 'تایید':
             a = s(f.get('analyst'), 120)
@@ -1375,6 +1788,8 @@ def rq_update(i):
             upd = {'delivery': delivery}
             action = 'عدم تایید تحویل نمونه؛ عودت به سرپرست'
     elif role == 'sup' and fr == 'supR':
+        if not has_perm(u, 'result.review'):
+            return err('اجازه بررسی نتیجه برای نقش شما تعریف نشده است', 403)
         if f.get('res'):
             nr = _res_from(f, x.get('res'))
             if nr is None:
@@ -1383,6 +1798,8 @@ def rq_update(i):
         action = ('تایید نتیجه و ارسال به مشتری' if to == 'cust'
                   else 'عودت نتیجه به مسئول آزمون')
     elif role == 'off' and fr == 'offR':
+        if not has_perm(u, 'result.review'):
+            return err('اجازه بررسی نتیجه برای نقش شما تعریف نشده است', 403)
         if to == 'supR':
             if f.get('res'):
                 nr = _res_from(f, x.get('res'))
@@ -1399,6 +1816,8 @@ def rq_update(i):
             upd = {'analyst': a, 'analyst_user': au, 'res': None}
             action = f'رد نتیجه و ارجاع مجدد به {a}'
     elif role == 'an' and fr == 'an':
+        if not has_perm(u, 'result.enter'):
+            return err('اجازه ثبت نتیجه برای نقش شما تعریف نشده است', 403)
         nr = _res_from(f)
         if nr is None:
             return err('نتیجه نامعتبر است')
@@ -1415,7 +1834,7 @@ def rq_update(i):
     x.pop('st', None)
     x.pop('by', None)
     x['log'] = (x.get('log') or [])[-200:]
-    x['log'].append(f'{now()} — {action}{(" | " + note) if note else ""} ({LABEL[u["role"]]}: {u["name"]})')
+    x['log'].append(f'{now()} — {action}{(" | " + note) if note else ""} ({role_name(u["role"])}: {u["name"]})')
     if note:
         x['lastNote'] = note
     if fr == 'cust' and to in ('sup', 'done'):
@@ -1473,11 +1892,12 @@ def stats():
     total = sum(counts.values())
     urgent = db().execute(
         f"select count(*) c from requests where {clause} and prio='فوری' and st<>'done'", params).fetchone()['c']
-    if u['role'] == 'sup':
+    base = base_of(u)
+    if base == 'sup':
         awaiting = counts.get('sup', 0) + counts.get('supR', 0)
-    elif u['role'] == 'off':
+    elif base == 'off':
         awaiting = counts.get('off', 0) + counts.get('offR', 0)
-    elif u['role'] == 'an':
+    elif base == 'an':
         awaiting = counts.get('an', 0)
     else:
         awaiting = counts.get('cust', 0) + counts.get('draft', 0)
@@ -1511,6 +1931,9 @@ def export_data(u, args):
 
 @app.get('/api/export')
 def export_csv():
+    e = require_perm('export.data')
+    if e:
+        return e
     rows = export_data(g.u, request.args)
     buf = io.StringIO()
     w = csv.writer(buf, delimiter=';', lineterminator='\r\n')
@@ -1525,6 +1948,9 @@ def export_csv():
 
 @app.get('/api/export.xlsx')
 def export_xlsx():
+    e = require_perm('export.data')
+    if e:
+        return e
     rows = export_data(g.u, request.args)
     try:
         from openpyxl import Workbook
@@ -1602,6 +2028,9 @@ def file_path(stored):
 @app.post('/api/requests/<int:i>/files')
 def file_upload(i):
     u = g.u
+    e = require_perm('files.upload')
+    if e:
+        return e
     r = get_request(i)
     if not r:
         return err('یافت نشد', 404)
@@ -1670,8 +2099,8 @@ def file_delete(fid):
     r = get_request(f['request_id'])
     if not r or not can_view(u, r):
         return err('دسترسی ندارید', 403)
-    if u['role'] != 'sup' and f['by'] != u['u']:
-        return err('فقط بارگذارنده یا سرپرست می‌تواند حذف کند', 403)
+    if not has_perm(u, 'files.delete') and f['by'] != u['u']:
+        return err('فقط بارگذارنده یا دارنده دسترسی حذف پیوست می‌تواند حذف کند', 403)
     db().execute('delete from files where id=?', (fid,))
     add_event(f['request_id'], u['u'], u['role'], 'حذف پیوست', f['orig'])
     db().commit()
@@ -1690,6 +2119,9 @@ def file_delete(fid):
 @app.post('/api/requests/<int:i>/messages')
 def message_add(i):
     u = g.u
+    e = require_perm('messages.send')
+    if e:
+        return e
     r = get_request(i)
     if not r:
         return err('یافت نشد', 404)
@@ -1699,14 +2131,14 @@ def message_add(i):
     text = s(d.get('text'), 3000).strip()
     if not text:
         return err('متن پیام خالی است')
-    internal = 1 if (u['role'] in STAFF and d.get('internal')) else 0
+    internal = 1 if (has_perm(u, 'messages.internal') and d.get('internal')) else 0
     db().execute('insert into messages(request_id,author,role,text,internal,created_at) values(?,?,?,?,?,?)',
                  (i, u['u'], u['role'], text, internal, now()))
     add_event(i, u['u'], u['role'], 'یادداشت داخلی' if internal else 'پیام در گفتگو',
               text[:200])
     db().commit()
     if not internal:
-        if u['role'] in CUST:
+        if base_of(u) in CUST:
             notify(role_users('off') + role_users('sup'), f'پیام جدید مشتری در درخواست #{i}', i, exclude=u['u'])
         else:
             targets = [r['by']]
@@ -1747,21 +2179,22 @@ def notifications_read():
 @app.get('/api/invoices')
 def invoices_list():
     u = g.u
-    if u['role'] == 'sup':
-        rows = db().execute('''select i.*,r.batch,r.test from invoices i
-                               left join requests r on r.id=i.request_id order by i.id desc''').fetchall()
-    elif u['role'] in CUST:
+    e = require_perm('invoices.view')
+    if e:
+        return e
+    if base_of(u) in CUST:
         rows = db().execute('''select i.*,r.batch,r.test from invoices i
                                join requests r on r.id=i.request_id
                                where r.by=? order by i.id desc''', (u['u'],)).fetchall()
     else:
-        return err('دسترسی ندارید', 403)
+        rows = db().execute('''select i.*,r.batch,r.test from invoices i
+                               left join requests r on r.id=i.request_id order by i.id desc''').fetchall()
     return jsonify(items=[dict(r) for r in rows])
 
 
 @app.post('/api/invoices')
 def invoice_add():
-    e = require('sup')
+    e = require_perm('invoices.manage')
     if e:
         return e
     d = jbody()
@@ -1787,7 +2220,7 @@ def invoice_add():
 
 @app.put('/api/invoices/<int:iid>')
 def invoice_update(iid):
-    e = require('sup')
+    e = require_perm('invoices.manage')
     if e:
         return e
     inv = db().execute('select * from invoices where id=?', (iid,)).fetchone()
@@ -1812,7 +2245,7 @@ def invoice_update(iid):
 
 @app.delete('/api/invoices/<int:iid>')
 def invoice_delete(iid):
-    e = require('sup')
+    e = require_perm('invoices.manage')
     if e:
         return e
     inv = db().execute('select * from invoices where id=?', (iid,)).fetchone()
@@ -1871,6 +2304,8 @@ def request_print(i):
     r = get_request(i)
     if not r or not can_view(u, r):
         return Response('دسترسی ندارید', 403, mimetype='text/plain')
+    if not effective_perms(u).get('print.report'):
+        return Response('دسترسی به گزارش چاپی ندارید', 403, mimetype='text/plain')
     x = item(r)
     res = x.get('res') or {}
     params = res.get('params') or []
@@ -1942,9 +2377,11 @@ def invoice_print(iid):
     if not inv:
         return Response('یافت نشد', 404, mimetype='text/plain')
     r = get_request(inv['request_id']) if inv['request_id'] else None
-    if u['role'] == 'sup':
+    if not effective_perms(u).get('invoices.view'):
+        return Response('دسترسی ندارید', 403, mimetype='text/plain')
+    if effective_perms(u).get('request.view_all'):
         pass
-    elif u['role'] in CUST and r and r['by'] == u['u']:
+    elif r and r['by'] == u['u']:
         pass
     else:
         return Response('دسترسی ندارید', 403, mimetype='text/plain')
