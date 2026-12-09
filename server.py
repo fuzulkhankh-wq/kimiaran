@@ -110,6 +110,7 @@ PERM_GROUPS = [
     ('manage', 'مدیریت سامانه', [
         ('users.manage', 'مدیریت کاربران', 'ایجاد، ویرایش و حذف حساب‌ها'),
         ('roles.manage', 'تعریف نقش و دسترسی', 'ساخت نقش جدید و تعیین سطح دسترسی'),
+        ('units.manage', 'مدیریت واحدهای سازمانی', 'افزودن و ویرایش واحدهای مشتریان'),
         ('catalog.manage', 'تعریف آزمون‌ها', 'مدیریت کاتالوگ آزمون و پارامترها'),
         ('invoices.manage', 'صدور و ویرایش پیش‌فاکتور', 'ثبت و تغییر وضعیت صورتحساب'),
     ]),
@@ -191,6 +192,12 @@ DEFAULT_ROLES = [
     ('qc', 'QC', 'qc'),
     ('rd', 'R&D', 'rd'),
     ('se', 'مهندسی فروش', 'se'),
+]
+# واحدهای سازمانی مشتریان (قابل افزودن توسط مدیر). پایه، نوع گردش کار مشتری را تعیین می‌کند.
+DEFAULT_UNITS = [
+    {'key': 'qc', 'name': 'QC', 'base': 'qc'},
+    {'key': 'rd', 'name': 'R&D', 'base': 'rd'},
+    {'key': 'se', 'name': 'مهندسی فروش', 'base': 'se'},
 ]
 TR = {
     'cust': {('draft', 'draft'), ('draft', 'sup'), ('sup', 'sup'), ('sup', 'draft'),
@@ -301,9 +308,18 @@ def init():
     con.execute('create index if not exists ix_req_reqno on requests(req_no)')
     user_cols = {r[1] for r in con.execute('PRAGMA table_info(users)').fetchall()}
     for k, typ in {'active': 'integer default 1', 'created_at': 'text',
-                   'perms': "text default '{}'"}.items():
+                   'perms': "text default '{}'", 'unit': "text default ''"}.items():
         if k not in user_cols:
             con.execute(f'alter table users add column {k} {typ}')
+
+    # واحدهای سازمانی (پیش‌فرض‌ها فقط یک‌بار اضافه می‌شوند و مدیر می‌تواند آن‌ها را ویرایش کند)
+    if not con.execute("select 1 from kv where k='units'").fetchone():
+        con.execute("insert into kv(k,v) values('units',?)",
+                    (json.dumps(DEFAULT_UNITS, ensure_ascii=False),))
+    # پر کردن واحد کاربران قدیمی مشتری از روی نقش آن‌ها
+    for unit in DEFAULT_UNITS:
+        con.execute("update users set unit=? where (unit is null or unit='') and role=?",
+                    (unit['key'], unit['key']))
 
     # نقش‌های پیش‌فرض (در پایگاه‌داده‌های قدیمی فقط نقش‌های جدید اضافه می‌شوند)
     for key, name, base in DEFAULT_ROLES:
@@ -653,7 +669,8 @@ def pub(u):
     except Exception:
         ov = {}
     return {'u': u['u'], 'name': u['name'], 'email': u['email'], 'role': u['role'],
-            'base': base_of(u), 'perms': effective_perms(u), 'overrides': ov,
+            'base': base_of(u), 'unit': unit_key_of(u), 'unitName': unit_of(u),
+            'perms': effective_perms(u), 'overrides': ov,
             'must_change': bool(u['must']), 'active': bool(u['active']),
             'created_at': u['created_at']}
 
@@ -681,6 +698,79 @@ def require(*roles):
     if roles and g.u['role'] not in roles:
         return err('دسترسی ندارید', 403)
     return None
+
+
+def units_list():
+    """فهرست واحدهای سازمانی مشتریان."""
+    row = db().execute("select v from kv where k='units'").fetchone()
+    try:
+        items = json.loads(row['v']) if row else []
+    except Exception:
+        items = []
+    return items or [dict(x) for x in DEFAULT_UNITS]
+
+
+def unit_row(key):
+    for x in units_list():
+        if x.get('key') == key:
+            return x
+    return None
+
+
+def unit_name(key):
+    r = unit_row(key)
+    return (r.get('name') if r else '') or ''
+
+
+def unit_key_of(u):
+    try:
+        uk = (u['unit'] or '').strip()
+    except Exception:
+        uk = ''
+    if uk:
+        return uk
+    r = role_row(u['role'])
+    if r and r['base'] in CUST:
+        return r['key'] if not r['system'] else r['base']
+    return ''
+
+
+def unit_of(u):
+    """نام واحد سازمانی؛ برای کاربران بدون واحد، نام نقش مشتری جایگزین می‌شود."""
+    key = unit_key_of(u)
+    name = unit_name(key) if key else ''
+    if name:
+        return name
+    r = role_row(u['role'])
+    if r and r['base'] in CUST:
+        return r['name'] or LABEL.get(r['base']) or key
+    return key
+
+
+def request_prefix(u):
+    """پیشوند شماره درخواست سامانه بر اساس واحد سازمانی."""
+    key = unit_key_of(u)
+    if not key:
+        key = base_of(u) or 'req'
+    p = re.sub(r'[^A-Za-z0-9]', '', str(key)).upper()
+    return (p[:8] or 'REQ')
+
+
+def next_sys_no(prefix):
+    """شماره درخواست خودکار با الگوی PREFIX-YYYY-NNNN (سال شمسی، شمارنده سالانه هر واحد)."""
+    t = _lab_now()
+    jy = g2j(t.year, t.month, t.day)[0]
+    k = f'seq:{prefix}:{jy}'
+    row = db().execute("select v from kv where k=?", (k,)).fetchone()
+    try:
+        n = int(row['v']) + 1 if row and str(row['v']).isdigit() else 1
+    except Exception:
+        n = 1
+    if row:
+        db().execute('update kv set v=? where k=?', (str(n), k))
+    else:
+        db().execute('insert into kv(k,v) values(?,?)', (k, str(n)))
+    return f'{prefix}-{jy}-{n:04d}'
 
 
 def catalog():
@@ -850,6 +940,8 @@ def guard():
         return
     if request.path in PUBLIC:
         return
+    if request.path == '/api/units' and request.method == 'GET':
+        return
     if request.method != 'GET' and not request.is_json and request.content_length:
         if not (request.method == 'POST' and request.path.endswith('/files')):
             return err('نوع محتوا باید JSON باشد', 415)
@@ -939,9 +1031,17 @@ def register():
     u = s(d.get('u'), 32).strip()
     name = s(d.get('name'), 120).strip()
     em = s(d.get('email'), 200).strip()
-    role = d.get('role')
-    if role not in CUST:
-        return err('واحد نامعتبر است')
+    unit_key = s(d.get('unit'), 40).strip()
+    role = s(d.get('role'), 40).strip()
+    if unit_key:
+        ur = unit_row(unit_key)
+        if not ur:
+            return err('واحد سازمانی نامعتبر است')
+        role = ur.get('base') if ur.get('base') in CUST else 'qc'
+    else:
+        if role not in CUST:
+            return err('واحد نامعتبر است')
+        unit_key = role
     if not re.fullmatch(r'[A-Za-z0-9_.-]{3,32}', u):
         return err('نام کاربری باید ۳ تا ۳۲ کاراکتر انگلیسی/عدد باشد')
     if not name:
@@ -952,12 +1052,12 @@ def register():
         return err('رمز عبور حداقل ۸ کاراکتر باشد')
     if db().execute('select 1 from users where u=?', (u,)).fetchone():
         return err('این نام کاربری قبلاً ثبت شده است')
-    db().execute('insert into users(u,name,email,role,h,must,active,created_at) values(?,?,?,?,?,0,1,?)',
-                 (u, name, em, role, generate_password_hash(d['p']), now()))
+    db().execute('insert into users(u,name,email,role,h,must,active,created_at,unit) values(?,?,?,?,?,0,1,?,?)',
+                 (u, name, em, role, generate_password_hash(d['p']), now(), unit_key))
     db().commit()
     mail_to(em, 'ثبت‌نام در سامانه آزمایشگاه کیمیاآران',
-            f'{name} عزیز،\nحساب شما با نام کاربری «{u}» ساخته شد.\nدر صورت فراموشی رمز از گزینه «فراموشی رمز» استفاده کنید.\n{PUBLIC_URL}')
-    notify(role_users('sup'), f'مشتری جدیدی ثبت‌نام کرد: {name} ({role_name(role)})')
+            f'{name} عزیز،\nحساب شما با نام کاربری «{u}» ساخته شد.\nواحد سازمانی: {unit_name(unit_key)}\nدر صورت فراموشی رمز از گزینه «فراموشی رمز» استفاده کنید.\n{PUBLIC_URL}')
+    notify(role_users('sup'), f'مشتری جدیدی ثبت‌نام کرد: {name} ({unit_name(unit_key)})')
     return jsonify(ok=True)
 
 
@@ -1195,8 +1295,13 @@ def user_add():
     name = s(d.get('name'), 120).strip()
     em = s(d.get('email'), 200).strip()
     role = s(d.get('role'), 64).strip()
+    unit = s(d.get('unit'), 40).strip()
     if not role_row(role) or not name or not re.fullmatch(r'[A-Za-z0-9_.-]{3,32}', u):
         return err('مشخصات نامعتبر (نقش موجود و نام کاربری انگلیسی ۳ تا ۳۲ کاراکتر)')
+    if unit and not unit_row(unit):
+        return err('واحد سازمانی نامعتبر است')
+    if not unit and role in ('qc', 'rd', 'se'):
+        unit = role
     if em and not valid_email(em):
         return err('ایمیل معتبر نیست')
     if not okpw(d.get('p')):
@@ -1207,9 +1312,9 @@ def user_add():
     given = d.get('perms')
     if isinstance(given, dict):
         ov = {k: bool(given[k]) for k in PERM_KEYS if k in given}
-    db().execute('insert into users(u,name,email,role,h,must,active,created_at,perms) values(?,?,?,?,?,1,1,?,?)',
+    db().execute('insert into users(u,name,email,role,h,must,active,created_at,perms,unit) values(?,?,?,?,?,1,1,?,?,?)',
                  (u, name, em, role, generate_password_hash(d['p']), now(),
-                  json.dumps(ov, ensure_ascii=False)))
+                  json.dumps(ov, ensure_ascii=False), unit))
     db().commit()
     mail_to(em, 'حساب شما در سامانه آزمایشگاه کیمیاآران',
             f'{name} عزیز،\nنام کاربری: {u}\nرمز موقت: {d["p"]}\nنقش: {role_name(role)}\nپس از اولین ورود باید رمز جدید تعیین کنید.\n{PUBLIC_URL}')
@@ -1238,6 +1343,7 @@ def user_update(u):
     name = s(d.get('name', row['name']), 120).strip()
     em = s(d.get('email', row['email']), 200).strip()
     role = s(d.get('role', row['role']), 64).strip()
+    unit = s(d.get('unit', row['unit'] if 'unit' in row.keys() else ''), 40).strip()
     active = 1 if d.get('active', row['active']) else 0
     new_u = s(d.get('new_u'), 32).strip() or u
     if not name:
@@ -1246,6 +1352,8 @@ def user_update(u):
         return err('ایمیل معتبر نیست')
     if not role_row(role):
         return err('نقش نامعتبر است')
+    if unit and not unit_row(unit):
+        return err('واحد سازمانی نامعتبر است')
     if u == g.u['u'] and (role != row['role'] or not active):
         return err('نمی‌توانید نقش یا فعال‌بودن حساب خودتان را تغییر دهید')
     if u == g.u['u'] and 'perms' in d:
@@ -1282,8 +1390,8 @@ def user_update(u):
         if u == g.u['u']:
             session['u'] = new_u
         u = new_u
-    db().execute('update users set name=?,email=?,role=?,active=?,perms=? where u=?',
-                 (name, em, role, active, json.dumps(ov, ensure_ascii=False), u))
+    db().execute('update users set name=?,email=?,role=?,unit=?,active=?,perms=? where u=?',
+                 (name, em, role, unit, active, json.dumps(ov, ensure_ascii=False), u))
     p = d.get('p')
     if p:
         if not okpw(p):
@@ -1368,6 +1476,54 @@ def cat_put():
 
 
 # ---------------------------------------------------------------------------
+# واحدهای سازمانی مشتریان
+# ---------------------------------------------------------------------------
+@app.get('/api/units')
+def units_get():
+    return jsonify(items=units_list())
+
+
+@app.put('/api/units')
+def units_put():
+    e = require_perm('units.manage')
+    if e:
+        return e
+    items = jbody().get('items')
+    if not isinstance(items, list):
+        return err('داده نامعتبر است')
+    out, keys, names = [], set(), set()
+    for x in items[:100]:
+        if not isinstance(x, dict):
+            return err('واحد سازمانی نامعتبر است')
+        key = s(x.get('key'), 32).strip().lower()
+        name = s(x.get('name'), 80).strip()
+        base = s(x.get('base'), 10).strip()
+        if not re.fullmatch(r'[a-z][a-z0-9_-]{1,31}', key):
+            return err('کلید واحد باید با حرف انگلیسی شروع شود و شامل حروف/عدد/خط تیره باشد')
+        if not name:
+            return err('نام واحد الزامی است')
+        if base not in ('qc', 'rd', 'se'):
+            return err('نوع پایه واحد نامعتبر است')
+        if key in keys:
+            return err('کلید واحد تکراری است')
+        if name in names:
+            return err('نام واحد تکراری است')
+        keys.add(key)
+        names.add(name)
+        out.append({'key': key, 'name': name, 'base': base})
+    for k in ('qc', 'rd', 'se'):
+        if k not in keys:
+            return err('واحدهای پیش‌فرض QC، R&D و مهندسی فروش قابل حذف نیستند')
+    old = {x['key'] for x in units_list()}
+    for k in old - keys:
+        if db().execute('select 1 from users where unit=? limit 1', (k,)).fetchone():
+            return err(f'واحد «{unit_name(k)}» به کاربر اختصاص دارد و قابل حذف نیست')
+    db().execute("update kv set v=? where k='units'", (json.dumps(out, ensure_ascii=False),))
+    db().commit()
+    return jsonify(ok=True, items=out)
+
+
+# ---------------------------------------------------------------------------
 # پیشنهادهای خودکار (Auto-complete) از سوابق
 # ---------------------------------------------------------------------------
 @app.get('/api/suggestions')
@@ -1441,6 +1597,18 @@ def batch_full(x):
             code += ' (' + '، '.join(extra) + ')'
         return code
     return x.get('batch') or ''
+
+
+def sys_no_text(x):
+    no = str(x.get('sys_no') or '')
+    try:
+        count = int(x.get('sys_count') or 1)
+        line = int(x.get('sys_line') or 1)
+    except Exception:
+        count, line = 1, 1
+    if no and count > 1:
+        no += '-' + str(line)
+    return no
 
 
 def item(r):
@@ -1521,14 +1689,23 @@ def build_filters(u, args):
             where.append('st IN (' + ','.join('?' * len(sts)) + ')')
             ps += sts
     if args.get('test'):
-        where.append('test=?')
-        ps.append(s(args.get('test'), 200))
+        vals = [s(x, 200).strip() for x in s(args.get('test'), 1000).split(',')]
+        vals = [x for x in vals if x]
+        if vals:
+            where.append('test IN (' + ','.join('?' * len(vals)) + ')')
+            ps += vals
     if args.get('priority'):
-        where.append('prio=?')
-        ps.append(s(args.get('priority'), 20))
+        vals = [s(x, 20).strip() for x in s(args.get('priority'), 100).split(',')]
+        vals = [x for x in vals if x in PRIORITIES]
+        if vals:
+            where.append('prio IN (' + ','.join('?' * len(vals)) + ')')
+            ps += vals
     if args.get('analyst'):
-        where.append('analyst_user=?')
-        ps.append(s(args.get('analyst'), 64))
+        vals = [s(x, 64).strip() for x in s(args.get('analyst'), 500).split(',')]
+        vals = [x for x in vals if x]
+        if vals:
+            where.append('analyst_user IN (' + ','.join('?' * len(vals)) + ')')
+            ps += vals
     if args.get('from'):
         where.append('substr(created_at,1,10)>=?')
         ps.append(s(args.get('from'), 10))
@@ -1596,6 +1773,8 @@ def rq_new():
     st = d.get('st')
     role = u['role']
     base = base_of(u)
+    raw_tests = d.get('tests')
+    tests = []
     if base in CUST:
         if not has_perm(u, 'request.create'):
             return err('اجازه ثبت درخواست برای نقش شما تعریف نشده است', 403)
@@ -1605,52 +1784,75 @@ def rq_new():
         data['kind'] = data.get('kind') if data.get('kind') in ('محصولات', 'مواد اولیه') else 'محصولات'
         data['prio'] = data.get('prio') if data.get('prio') in PRIORITIES else 'عادی'
         data['byName'] = u['name']
-        data['customer'] = data.get('customer') or u['name']
+        # نام مشتری و واحد سازمانی به‌صورت خودکار از حساب کاربر گرفته می‌شود
+        data['customer'] = u['name']
+        data['unit'] = unit_of(u)
+        data['unit_key'] = unit_key_of(u)
         by = u['u']
+        if isinstance(raw_tests, list):
+            for t in raw_tests[:20]:
+                tv = s(t, 200).strip()
+                if tv and tv not in tests:
+                    tests.append(tv)
     elif has_perm(u, 'request.external'):
         data = clean(d, SUP_EXT_FIELDS)
         ext = s(d.get('ext') or d.get('customer'), 200).strip()
         if not ext:
             return err('نام مشتری الزامی است')
         data.update(ext=ext, customer=ext, byName=ext, kind='محصولات',
-                    prio='عادی', fmt='رسمی')
+                    prio='عادی', fmt='رسمی', unit='خارج از سامانه', unit_key='ext')
         st = 'off'
         by = 'ext'
     else:
         return err('دسترسی ندارید', 403)
     if not s(data.get('batch'), 200).strip():
         return err('بچ نامبر الزامی است')
-    if not s(data.get('test'), 200).strip():
+    if not tests:
+        tv = s(data.get('test'), 200).strip()
+        if tv:
+            tests = [tv]
+    if not tests:
         return err('نام آزمون الزامی است')
     if base == 'se' and st == 'sup' and not s(data.get('req_no'), 100).strip():
         return err('شماره درخواست واحد مهندسی فروش الزامی است')
-    data = apply_test_snapshot(data)
     ts = now()
-    data['date'] = ts
-    data['log'] = [f'{ts} — ثبت درخواست ({role_name(role)}: {u["name"]})']
-    cur = db().execute(
-        '''insert into requests(by,st,data,batch,test,customer_name,analyst,analyst_user,prio,
-           req_no,has_result,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?,0,?,?)''',
-        (by, st, json.dumps(data, ensure_ascii=False), data.get('batch'), data.get('test'),
-         data.get('customer') or data.get('byName'), '', '', data.get('prio', 'عادی'),
-         s(data.get('req_no'), 100), ts, ts))
-    rid = cur.lastrowid
-    add_event(rid, u['u'], role, 'ثبت درخواست', f'وضعیت: {STN[st]}')
-    if has_perm(u, 'invoices.manage'):
-        amount = as_float(d.get('amount'), 0) or 0
-        if amount > 0:
-            ic = db().execute('insert into invoices(request_id,customer,amount,status,note,created_at) values(?,?,?,?,?,?)',
-                              (rid, data.get('customer'), amount, 'unpaid', 'پیش‌فاکتور خودکار', ts))
-            archive_invoice(ic.lastrowid)
+    prefix = request_prefix(u) if base in CUST else 'EXT'
+    sys_no = next_sys_no(prefix)
+    ids = []
+    for idx, tv in enumerate(tests, 1):
+        dd = dict(data)
+        dd['test'] = tv
+        dd['sys_no'] = sys_no
+        dd['sys_count'] = len(tests)
+        if len(tests) > 1:
+            dd['sys_line'] = idx
+        dd = apply_test_snapshot(dd)
+        dd['date'] = ts
+        dd['log'] = [f'{ts} — ثبت درخواست ({role_name(role)}: {u["name"]})']
+        cur = db().execute(
+            '''insert into requests(by,st,data,batch,test,customer_name,analyst,analyst_user,prio,
+               req_no,has_result,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?,0,?,?)''',
+            (by, st, json.dumps(dd, ensure_ascii=False), dd.get('batch'), dd.get('test'),
+             dd.get('customer') or dd.get('byName'), '', '', dd.get('prio', 'عادی'),
+             s(dd.get('req_no'), 100), ts, ts))
+        rid = cur.lastrowid
+        ids.append(rid)
+        add_event(rid, u['u'], role, 'ثبت درخواست', f'وضعیت: {STN[st]}')
+        if has_perm(u, 'invoices.manage') and len(tests) == 1:
+            amount = as_float(d.get('amount'), 0) or 0
+            if amount > 0:
+                ic = db().execute('insert into invoices(request_id,customer,amount,status,note,created_at) values(?,?,?,?,?,?)',
+                                  (rid, dd.get('customer'), amount, 'unpaid', 'پیش‌فاکتور خودکار', ts))
+                archive_invoice(ic.lastrowid)
     db().commit()
+    ids_txt = '، '.join('#' + str(x) for x in ids[:6]) + (' و …' if len(ids) > 6 else '')
     if st == 'sup':
-        # طبق سناریو: ثبت درخواست جدید برای سرپرست و مسئول آزمون اطلاع‌رسانی شود
         notify(role_users('sup') + role_users('off'),
-               f'درخواست جدید #{rid} برای بررسی ثبت شد.', rid, exclude=u['u'])
+               f'درخواست جدید {ids_txt} برای بررسی ثبت شد.', ids[0], exclude=u['u'])
     elif st == 'off':
         notify(role_users('off') + role_users('sup'),
-               f'درخواست مشتری خارجی #{rid} ثبت شد و آماده ارجاع است.', rid, exclude=u['u'])
-    return jsonify(id=rid, ok=True)
+               f'درخواست مشتری خارجی {ids_txt} ثبت شد و آماده ارجاع است.', ids[0], exclude=u['u'])
+    return jsonify(id=ids[0], ids=ids, ok=True)
 
 
 def clear_result(x, reason):
@@ -1908,8 +2110,8 @@ def stats():
                    by_status=counts, recent=[item(r) for r in recent])
 
 
-EXPORT_HEADERS = ['شماره', 'وضعیت', 'مشتری', 'بچ', 'آزمون', 'استاندارد', 'اولویت', 'کارشناس',
-                  'نتیجه نهایی', 'واحد', 'تاریخ ثبت', 'آخرین تغییر', 'توضیحات']
+EXPORT_HEADERS = ['شماره', 'شماره درخواست سامانه', 'وضعیت', 'مشتری', 'واحد سازمانی', 'بچ', 'آزمون', 'استاندارد', 'اولویت', 'کارشناس',
+                  'نتیجه نهایی', 'واحد اندازه‌گیری', 'تاریخ ثبت', 'آخرین تغییر', 'توضیحات']
 
 
 def export_data(u, args):
@@ -1920,7 +2122,8 @@ def export_data(u, args):
     for r in rows:
         x = item(r)
         res = x.get('res') or {}
-        out.append([r['id'], STN.get(r['st'], r['st']), x.get('customer', ''), x.get('batch', ''),
+        out.append([r['id'], sys_no_text(x), STN.get(r['st'], r['st']), x.get('customer', ''),
+                    x.get('unit', ''), x.get('batch', ''),
                     x.get('test', ''), x.get('testStd', ''), x.get('prio', ''), x.get('analyst', ''),
                     res.get('final', ''), x.get('testUnit', ''), jdate(r['created_at']),
                     jdate(r['updated_at']), (x.get('note') or '').replace('\n', ' ')])
@@ -2337,8 +2540,10 @@ def request_print(i):
 {iso_badge}
 <div class="sub" style="margin-top:6px">شماره گزارش: <b>{fa_digits(r["id"])}</b></div></div></div>
 <div class="meta">
-<div><b>مشتری / واحد</b>{h(x.get("customer") or x.get("byName"))}</div>
-<div><b>شماره درخواست مشتری</b>{h(x.get("req_no") or "—")}</div>
+<div><b>مشتری</b>{h(x.get("customer") or x.get("byName"))}</div>
+<div><b>واحد سازمانی</b>{h(x.get("unit") or "—")}</div>
+<div><b>شماره درخواست سامانه</b>{h(sys_no_text(x) or "—")}</div>
+<div><b>شماره درخواست واحد</b>{h(x.get("req_no") or "—")}</div>
 <div><b>بچ نامبر</b>{h(x.get("batch_full") or x.get("batch"))}</div>
 <div><b>آزمون</b>{h(x.get("test"))}{(" (" + h(x.get("testAbbr")) + ")") if x.get("testAbbr") else ""}</div>
 <div><b>نام علمی آزمون</b>{h(x.get("testSci") or "—")}</div>

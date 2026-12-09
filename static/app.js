@@ -33,7 +33,7 @@ const toastBox = document.getElementById('toast');
 const S = {
   me: null, csrf: '', cat: [], users: [], analysts: [], notifs: [], unread: 0,
   stats: null, active: '', navTok: 0, jump: '', poll: null,
-  roles: {}, roleLabels: {}, permMeta: null, roleList: [],
+  roles: {}, roleLabels: {}, permMeta: null, roleList: [], units: [],
   opts: { salons: [], grades: [], materials: [] }, suggest: {}, rawMap: {}
 };
 const can = p => !!(S.me && S.me.perms && S.me.perms[p]);
@@ -430,6 +430,11 @@ function testUnitOf(r) {
   const cat = S.cat.find(c => c.n === r.test) || {};
   return r.testUnit || cat.unit || '';
 }
+function sysNoOf(r) {
+  if (!r || !r.sys_no) return '';
+  const n = Number(r.sys_count || 1);
+  return r.sys_no + (n > 1 ? '-' + String(r.sys_line || 1) : '');
+}
 function calcFinalJS(formula, params) {
   const list = (params || []).map(p => Number(p.v));
   if (!list.length) return null;
@@ -618,8 +623,9 @@ function renderAuth() {
     form = '<div class="form-grid two">' +
       '<div class="span2">' + fieldHTML('a_name', 'نام و نام خانوادگی / شرکت', { req: true }) + '</div>' +
       fieldHTML('a_email', 'ایمیل', { req: true, type: 'email', autocomplete: 'email' }) +
-      '<div class="field"><label for="a_role">واحد سازمانی</label><select id="a_role">' +
-      CUST_ROLES.map(r => '<option value="' + r + '">' + esc(ROLE_LABEL[r]) + '</option>').join('') + '</select></div>' +
+      '<div class="field"><label for="a_unit">واحد سازمانی</label><select id="a_unit">' +
+      (S.units.length ? S.units.map(x => '<option value="' + esc(x.key) + '">' + esc(x.name) + '</option>').join('')
+        : CUST_ROLES.map(r => '<option value="' + r + '">' + esc(ROLE_LABEL[r]) + '</option>').join('')) + '</select></div>' +
       fieldHTML('a_u', 'نام کاربری (انگلیسی)', { req: true, autocomplete: 'username', ph: 'مثلاً qc_user' }) +
       passHTML('a_p', 'رمز عبور (حداقل ۸ کاراکتر)', 'new-password') +
       passHTML('a_p2', 'تکرار رمز عبور', 'new-password') +
@@ -682,7 +688,7 @@ function renderAuth() {
       if (val('#a_p') !== val('#a_p2')) return authAlert('تکرار رمز با رمز عبور یکسان نیست.', 'err');
       const r = await api('/api/register', {
         method: 'POST', body: {
-          u: val('#a_u'), name: val('#a_name'), email: val('#a_email'), role: val('#a_role'), p: val('#a_p')
+          u: val('#a_u'), name: val('#a_name'), email: val('#a_email'), unit: val('#a_unit'), p: val('#a_p')
         }
       });
       if (r.error) return authAlert(r.error, 'err');
@@ -743,8 +749,8 @@ async function enterApp() {
    داده‌های مشترک
    -------------------------------------------------------------------------- */
 async function loadCommon() {
-  const jobs = [api('/api/catalog'), api('/api/notifications'), api('/api/stats'), api('/api/suggestions')];
-  const idx = { cat: 0, notif: 1, stats: 2, sug: 3 };
+  const jobs = [api('/api/catalog'), api('/api/notifications'), api('/api/stats'), api('/api/suggestions'), api('/api/units')];
+  const idx = { cat: 0, notif: 1, stats: 2, sug: 3, units: 4 };
   if (can('users.manage')) { idx.users = jobs.length; jobs.push(api('/api/users')); }
   if (canAny(['workflow.assign', 'workflow.refer', 'users.manage'])) { idx.analysts = jobs.length; jobs.push(api('/api/analysts')); }
   const r = await Promise.all(jobs);
@@ -762,6 +768,7 @@ async function loadCommon() {
   }
   if (r[idx.notif]) { S.notifs = r[idx.notif].items || []; S.unread = r[idx.notif].unread || 0; }
   if (r[idx.stats] && !r[idx.stats].error) S.stats = r[idx.stats];
+  if (r[idx.units] && Array.isArray(r[idx.units].items)) S.units = r[idx.units].items;
   if (idx.users !== undefined && r[idx.users] && Array.isArray(r[idx.users].items)) S.users = r[idx.users].items;
   if (idx.analysts !== undefined && r[idx.analysts] && Array.isArray(r[idx.analysts].items)) S.analysts = r[idx.analysts].items;
   updateBell();
@@ -812,6 +819,7 @@ const NAV_MAIN = [
 const NAV_ADMIN = [
   { key: 'users', label: 'مدیریت کاربران', icon: 'users', href: '#/admin/users', perm: 'users.manage' },
   { key: 'roles', label: 'نقش‌ها و دسترسی‌ها', icon: 'shield', href: '#/admin/roles', perm: 'roles.manage' },
+  { key: 'units', label: 'واحدهای سازمانی', icon: 'home', href: '#/admin/units', perm: 'units.manage' },
   { key: 'catalog', label: 'تعریف آزمون‌ها', icon: 'flask', href: '#/admin/catalog', perm: 'catalog.manage' }
 ];
 const NAV_ACCOUNT = [
@@ -918,6 +926,7 @@ async function route() {
     else if (p0 === 'invoices') { active = 'invoices'; await viewInvoices(token); }
     else if (p0 === 'admin' && parts[1] === 'users') { active = 'users'; await viewUsers(token); }
     else if (p0 === 'admin' && parts[1] === 'roles') { active = 'roles'; await viewRoles(token); }
+    else if (p0 === 'admin' && parts[1] === 'units') { active = 'units'; await viewUnits(token); }
     else if (p0 === 'admin' && parts[1] === 'catalog') { active = 'catalog'; await viewCatalog(token); }
     else if (p0 === 'profile') { active = 'profile'; await viewProfile(token); }
     else { active = 'dashboard'; go('#/dashboard'); return; }
@@ -964,6 +973,8 @@ function quickLinks() {
     const out = [];
     if (can('users.manage')) out.push({ href: '#/admin/users', icon: 'users', t: 'مدیریت کاربران', s: 'ایجاد حساب و دسترسی افراد' });
     if (can('roles.manage')) out.push({ href: '#/admin/roles', icon: 'shield', t: 'نقش‌ها و دسترسی‌ها', s: 'تعریف نقش سفارشی' });
+    if (can('units.manage')) out.push({ href: '#/admin/units', icon: 'home', t: 'واحدهای سازمانی', s: 'افزودن واحد مشتریان' });
+    if (can('catalog.manage')) out.push({ href: '#/admin/catalog', icon: 'flask', t: 'تعریف آزمون‌ها', s: 'افزودن آزمون جدید' });
     out.push({ href: '#/requests?status=sup,supR', icon: 'clock', t: 'کارتابل تایید', s: 'درخواست‌های منتظر بررسی' });
     out.push(resultLink);
     return out;
@@ -976,6 +987,8 @@ function quickLinks() {
     ];
     if (can('users.manage')) out.push({ href: '#/admin/users', icon: 'users', t: 'مدیریت کاربران', s: 'ایجاد و ویرایش حساب‌ها' });
     if (can('roles.manage')) out.push({ href: '#/admin/roles', icon: 'shield', t: 'نقش‌ها و دسترسی‌ها', s: 'تعریف نقش سفارشی' });
+    if (can('units.manage')) out.push({ href: '#/admin/units', icon: 'home', t: 'واحدهای سازمانی', s: 'افزودن واحد مشتریان' });
+    if (can('catalog.manage')) out.push({ href: '#/admin/catalog', icon: 'flask', t: 'تعریف آزمون‌ها', s: 'افزودن آزمون جدید' });
     return out;
   }
   if (role === 'off') {
@@ -1073,6 +1086,69 @@ function optionList(items, selected, emptyLabel) {
   });
   return html;
 }
+function multiSelectHTML(id, items, selected, placeholder, opts) {
+  opts = opts || {};
+  const vals = (Array.isArray(selected) ? selected : String(selected || '').split(','))
+    .map(x => String(x).trim()).filter(Boolean);
+  const arr = items.map(it => typeof it === 'string' ? { v: it, t: it } : it);
+  const chosen = arr.filter(o => vals.indexOf(String(o.v)) >= 0);
+  const label = chosen.length ? chosen.map(o => o.t).join('، ') : (placeholder || 'انتخاب…');
+  return '<div class="ms" id="' + esc(id) + '" data-ms data-placeholder="' + esc(placeholder || 'انتخاب…') + '">' +
+    '<button type="button" class="ms-btn' + (chosen.length ? '' : ' placeholder') + '" data-ms-btn aria-haspopup="listbox">' +
+    '<span class="ms-sum">' + esc(label) + '</span><span class="ms-caret">' + ic('chevron') + '</span></button>' +
+    '<div class="ms-panel"><input type="search" class="ms-search" placeholder="جستجو در گزینه‌ها…" autocomplete="off"><div class="ms-list">' +
+    (arr.length ? arr.map(o => '<label class="ms-opt"><input type="checkbox" value="' + esc(o.v) + '"' +
+      (vals.indexOf(String(o.v)) >= 0 ? ' checked' : '') + '><span>' + esc(o.t) + '</span></label>').join('')
+      : '<div class="mini muted">گزینه‌ای تعریف نشده است.</div>') +
+    '</div><div class="ms-actions"><button type="button" class="linkish" data-ms-all>انتخاب همه</button>' +
+    '<button type="button" class="linkish" data-ms-none>پاک کردن</button></div></div>' +
+    (opts.name ? '<input type="hidden" name="' + esc(opts.name) + '" value="' + esc(vals.join(',')) + '">' : '') +
+    '</div>';
+}
+function msValues(id) {
+  const ms = typeof id === 'string' ? document.getElementById(id) : id;
+  if (!ms) return [];
+  return $$('.ms-list input[type=checkbox]:checked', ms).map(i => i.value);
+}
+function closeAllMs(except) {
+  $$('[data-ms].open').forEach(m => { if (m !== except) m.classList.remove('open'); });
+}
+function bindMultiSelects(root) {
+  $$('[data-ms]', root || document).forEach(ms => {
+    if (ms.dataset.bound) return;
+    ms.dataset.bound = '1';
+    const btn = $('[data-ms-btn]', ms);
+    const hidden = $('input[type=hidden]', ms);
+    const search = $('.ms-search', ms);
+    const refresh = () => {
+      const boxes = $$('.ms-list input[type=checkbox]', ms);
+      const on = boxes.filter(i => i.checked);
+      if (hidden) hidden.value = on.map(i => i.value).join(',');
+      const sum = $('.ms-sum', ms);
+      if (sum) sum.textContent = on.length ? on.map(i => (i.parentElement.querySelector('span') || {}).textContent || i.value).join('، ') : ms.dataset.placeholder;
+      if (btn) btn.classList.toggle('placeholder', !on.length);
+    };
+    if (btn) btn.onclick = e => {
+      e.stopPropagation();
+      closeAllMs(ms);
+      ms.classList.toggle('open');
+      if (ms.classList.contains('open') && search) search.focus();
+    };
+    if (search) search.oninput = () => {
+      const q = search.value.trim();
+      $$('.ms-opt', ms).forEach(o => { o.style.display = (!q || o.textContent.indexOf(q) >= 0) ? '' : 'none'; });
+    };
+    $$('.ms-list input[type=checkbox]', ms).forEach(cb => cb.onchange = refresh);
+    const all = $('[data-ms-all]', ms);
+    if (all) all.onclick = () => { $$('.ms-opt', ms).forEach(o => { if (o.style.display !== 'none') { const c = $('input', o); if (c) c.checked = true; } }); refresh(); };
+    const none = $('[data-ms-none]', ms);
+    if (none) none.onclick = () => { $$('.ms-list input[type=checkbox]', ms).forEach(c => c.checked = false); refresh(); };
+    const panel = $('.ms-panel', ms);
+    if (panel) panel.onclick = e => e.stopPropagation();
+    refresh();
+  });
+}
+document.addEventListener('click', () => closeAllMs());
 function listUrl(base, params) {
   const p = Object.assign({}, params);
   Object.keys(p).forEach(k => { if (p[k] === '' || p[k] === undefined || p[k] === null) delete p[k]; });
@@ -1107,10 +1183,10 @@ async function viewList(token, mode, q) {
   const filterTest = params.test || '';
   const filterPrio = params.priority || '';
   const filterAnalyst = params.analyst || '';
-  const statusOpts = optionList(Object.keys(STATUS).map(k => ({ v: k, t: STATUS[k].t })), filterStatus, 'همه وضعیت‌ها');
-  const testOpts = optionList(S.cat.map(c => c.n), filterTest, 'همه آزمون‌ها');
-  const prioOpts = optionList(PRIORITIES, filterPrio, 'همه اولویت‌ها');
-  const analystOpts = optionList(S.analysts.map(a => ({ v: a.u, t: a.name })), filterAnalyst, 'همه کارشناسان');
+  const statusItems = Object.keys(STATUS).map(k => ({ v: k, t: STATUS[k].t }));
+  const testItems = S.cat.map(c => c.n);
+  const prioItems = PRIORITIES;
+  const analystItems = S.analysts.map(a => ({ v: a.u, t: a.name }));
   const exportParams = Object.assign({}, apiParams); delete exportParams.page;
   const exportQs = qs(exportParams);
 
@@ -1130,8 +1206,9 @@ async function viewList(token, mode, q) {
     const rdate = fmtDate(r.result_date || r.updated_at);
     const cls = ' class="' + (r.prio === 'فوری' && r.st !== 'done' ? 'row-urgent' : '') + (r.repeat ? ' row-repeat' : '') + '"';
     const head = '<td rowspan="' + (params.length || 1) + '"><a class="id" href="#/requests/' + r.id + '">#' + faNum(r.id) + '</a>' +
-      (r.repeat ? '<div><span class="pill red plain tiny">تکرار</span></div>' : '') + '</td>' +
-      '<td class="who" rowspan="' + (params.length || 1) + '"><b>' + esc(r.customer || r.byName || '—') + '</b><span>' + esc(ROLE_SHORT[r.by] || r.by || '') + '</span></td>' +
+      (r.repeat ? '<div><span class="pill red plain tiny">تکرار</span></div>' : '') +
+      (sysNoOf(r) ? '<div class="mini muted mono">' + esc(sysNoOf(r)) + '</div>' : '') + '</td>' +
+      '<td class="who" rowspan="' + (params.length || 1) + '"><b>' + esc(r.customer || r.byName || '—') + '</b><span>' + esc(r.unit || ROLE_SHORT[r.by] || r.by || '') + '</span></td>' +
       '<td rowspan="' + (params.length || 1) + '" class="wrap">' + esc(r.batch_full || r.batch || '—') + '</td>' +
       '<td class="wrap" rowspan="' + (params.length || 1) + '">' + esc(r.test || '—') + '</td>';
     const tail = '<td rowspan="' + (params.length || 1) + '">' + pe + '</td>' +
@@ -1151,8 +1228,9 @@ async function viewList(token, mode, q) {
   const rows = items.map(r => {
     if (mode === 'results') return resultRows(r);
     return '<tr class="' + (r.prio === 'فوری' && r.st !== 'done' ? 'row-urgent' : '') + (r.repeat ? ' row-repeat' : '') + '">' +
-      '<td><a class="id" href="#/requests/' + r.id + '">#' + faNum(r.id) + '</a>' + (r.repeat ? '<div><span class="pill red plain tiny">تکرار</span></div>' : '') + '</td>' +
-      '<td class="who"><b>' + esc(r.customer || r.byName || '—') + '</b><span>' + esc(ROLE_SHORT[r.by] || r.by || '') + '</span></td>' +
+      '<td><a class="id" href="#/requests/' + r.id + '">#' + faNum(r.id) + '</a>' + (r.repeat ? '<div><span class="pill red plain tiny">تکرار</span></div>' : '') +
+        (sysNoOf(r) ? '<div class="mini muted mono">' + esc(sysNoOf(r)) + '</div>' : '') + '</td>' +
+      '<td class="who"><b>' + esc(r.customer || r.byName || '—') + '</b><span>' + esc(r.unit || ROLE_SHORT[r.by] || r.by || '') + '</span></td>' +
       '<td class="wrap">' + esc(r.batch_full || r.batch || '—') + '</td>' +
       '<td class="wrap">' + esc(r.test || '—') + '</td>' +
       '<td>' + statusPill(r.st) + (needsMe(r) ? ' <span class="pill teal plain tiny">اقدام شما</span>' : '') + '</td>' +
@@ -1185,10 +1263,10 @@ async function viewList(token, mode, q) {
     '<input name="q" value="' + esc(params.q || '') + '" placeholder="بچ، آزمون، مشتری، شماره درخواست، متن نتیجه یا گفتگو…" aria-label="عبارت جستجو"></div>' +
     '<button class="btn" type="submit">' + ic('search') + ' جستجو</button></div>' +
     '<div class="filters mt12">' +
-    '<div class="field"><label>وضعیت</label><select name="status">' + statusOpts + '</select></div>' +
-    '<div class="field"><label>آزمون</label><select name="test">' + testOpts + '</select></div>' +
-    '<div class="field"><label>اولویت</label><select name="priority">' + prioOpts + '</select></div>' +
-    (isStaff() ? '<div class="field"><label>کارشناس</label><select name="analyst">' + analystOpts + '</select></div>' : '') +
+    '<div class="field"><label>وضعیت</label>' + multiSelectHTML('fltStatus', statusItems, filterStatus, 'همه وضعیت‌ها', { name: 'status' }) + '</div>' +
+    '<div class="field"><label>آزمون</label>' + multiSelectHTML('fltTest', testItems, filterTest, 'همه آزمون‌ها', { name: 'test' }) + '</div>' +
+    '<div class="field"><label>اولویت</label>' + multiSelectHTML('fltPrio', prioItems, filterPrio, 'همه اولویت‌ها', { name: 'priority' }) + '</div>' +
+    (isStaff() || can('request.view_all') ? '<div class="field"><label>کارشناس</label>' + multiSelectHTML('fltAnalyst', analystItems, filterAnalyst, 'همه کارشناسان', { name: 'analyst' }) + '</div>' : '') +
     '<div class="field"><label>از تاریخ</label><div class="jdate"><input type="text" name="from" inputmode="numeric" autocomplete="off" data-jdate value="' + esc(isoToJText(params.from)) + '" placeholder="۱۴۰۵/۰۹/۱۷"><button type="button" class="jdate-btn" tabindex="-1" aria-label="انتخاب تاریخ از تقویم">' + ic('calendar') + '</button></div></div>' +
     '<div class="field"><label>تا تاریخ</label><div class="jdate"><input type="text" name="to" inputmode="numeric" autocomplete="off" data-jdate value="' + esc(isoToJText(params.to)) + '" placeholder="۱۴۰۵/۰۹/۱۷"><button type="button" class="jdate-btn" tabindex="-1" aria-label="انتخاب تاریخ از تقویم">' + ic('calendar') + '</button></div></div>' +
     '<div class="field"><label>تعداد</label><select name="per">' + optionList([{ v: '25', t: '۲۵' }, { v: '50', t: '۵۰' }, { v: '100', t: '۱۰۰' }], apiParams.per || '25') + '</select></div>' +
@@ -1205,6 +1283,7 @@ async function viewList(token, mode, q) {
     '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
     pager + '</div>';
 
+  bindMultiSelects($('#filterForm'));
   $('#filterForm').onsubmit = e => {
     e.preventDefault();
     const fd = new FormData(e.target);
@@ -1289,10 +1368,8 @@ async function viewEditor(token, id) {
       go('#/requests/' + id); return;
     }
   }
-  if (!S.cat.length) {
-    const c = await api('/api/catalog');
-    if (c.items) S.cat = c.items;
-  }
+  const c = await api('/api/catalog');
+  if (!c.error && Array.isArray(c.items)) S.cat = c.items;
 
   // نقش ثبت‌کننده (برای ویرایش توسط سرپرست از روی کاربر/درخواست خارجی تشخیص داده می‌شود)
   let authorRole = baseOfRole(S.me.role);
@@ -1313,12 +1390,29 @@ async function viewEditor(token, id) {
   const materials = uniqList(S.opts.materials, S.suggest.material, r.material ? [r.material] : []);
   const title = id ? 'ویرایش درخواست #' + faNum(id) : 'ثبت درخواست جدید';
   const backHref = id ? '#/requests/' + id : '#/requests';
+  const multiTest = !id;
+  const testField = multiTest
+    ? '<div class="field span3"><label>آزمون‌های درخواستی <span class="req">*</span></label>' +
+      multiSelectHTML('f_tests', names, r.test ? [r.test] : [], 'انتخاب یک یا چند آزمون…') +
+      '<div class="test-info mt8" id="testInfo">' + testInfoHTML('') + '</div>' +
+      '<div class="hint">هر تعداد آزمون را می‌توانید انتخاب کنید؛ هر انتخاب در کارتابل ارجاع‌شونده یک ردیف جداگانه خواهد داشت.</div></div>'
+    : '<div class="field span2"><label for="f_test">نام آزمون <span class="req">*</span></label><select id="f_test">' +
+      optionList(names, r.test, 'انتخاب آزمون…') + '</select><div class="test-info mt8" id="testInfo">' + testInfoHTML(r.test) + '</div></div>';
+  const autoNote = (!id && isCust())
+    ? (() => {
+        const pr = String(S.me.unit || baseOfRole(S.me.role) || 'REQ').replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 8) || 'REQ';
+        return '<div class="note mb12"><b>مشتری:</b> ' + esc(S.me.name) + ' <span class="muted">·</span> <b>واحد سازمانی:</b> ' +
+          esc(S.me.unitName || roleName(S.me.role)) + ' <span class="muted">·</span> <b>شماره درخواست:</b> خودکار با الگوی ' +
+          '<span class="mono">' + esc(pr) + '-سال-۰۰۰۱</span></div>';
+      })()
+    : '';
 
   $('#view').innerHTML =
     '<div class="page-title"><div><a class="backlink" href="' + backHref + '">' + ic('arrowRight') + ' بازگشت</a>' +
     '<h1>' + title + '</h1>' +
     '<p>فیلدهای ستاره‌دار الزامی هستند.' + (supEdit ? ' ویرایش سرپرست تا قبل از ارجاع به مسئول آزمون مجاز است.' : ' پس از ارسال، درخواست در کارتابل سرپرست قرار می‌گیرد.') + '</p></div></div>' +
     '<form class="card" id="reqForm"><div class="card-body">' +
+    autoNote +
     '<div class="section-title">' + ic('flask') + ' اطلاعات نمونه' + (id ? ' — ' + esc(ROLE_SHORT[authorRole] || '') : '') + '</div>' +
     (isQC ? '<div class="row mb12"><div class="kind-switch" id="kindSwitch">' +
       ['محصولات', 'مواد اولیه'].map(k => '<button type="button" data-kind="' + k + '" class="' + (kind === k ? 'on' : '') + '">' + k + '</button>').join('') +
@@ -1334,8 +1428,7 @@ async function viewEditor(token, id) {
     (isSE ? inputField('f_req_no', 'شماره درخواست واحد', r.req_no, 'text', 'list="dl_reqno"', !isExt) : '') +
     inputField('f_batch', 'بچ نامبر', r.batch, 'text', 'list="dl_batch"', true) +
     (isQC ? inputField('f_ns', 'تعداد نمونه', r.ns, 'number', 'min="1"') : '') +
-    '<div class="field span2"><label for="f_test">نام آزمون <span class="req">*</span></label><select id="f_test">' +
-    optionList(names, r.test, 'انتخاب آزمون…') + '</select><div class="test-info mt8" id="testInfo">' + testInfoHTML(r.test) + '</div></div>' +
+    testField +
     ((isRD || isSE) ? inputField('f_form', 'فرمول / ترکیب', r.form, 'text', 'list="dl_form"') : '') +
     ((isQC || isRD) ? inputField('f_ctl', 'شاهد / نمونه کنترل', r.ctl, 'text', 'list="dl_ctl"') : '') +
     ((isQC || isRD) ? selectField('f_prio', 'اولویت', PRIORITIES, r.prio || 'عادی') : '') +
@@ -1381,6 +1474,14 @@ async function viewEditor(token, id) {
     });
   }
   if ($('#f_test')) $('#f_test').onchange = () => { $('#testInfo').innerHTML = testInfoHTML(val('#f_test')); };
+  bindMultiSelects($('#reqForm'));
+  if ($('#f_tests')) {
+    const refreshTestsInfo = () => {
+      const vals = msValues('f_tests');
+      $('#testInfo').innerHTML = vals.length ? vals.map(testInfoHTML).join('<div class="hr"></div>') : testInfoHTML('');
+    };
+    $$('#f_tests .ms-list input[type=checkbox]').forEach(cb => cb.addEventListener('change', refreshTestsInfo));
+  }
 
   const extraHTML = () =>
     '<div class="extra-row form-grid" style="grid-column:1/-1;border-top:1px dashed var(--line);padding-top:10px;margin-top:10px">' +
@@ -1435,8 +1536,11 @@ async function viewEditor(token, id) {
       if (!$('#f_snote')) delete data.snote;
       if ($('#f_kind') && data.kind === 'مواد اولیه') { delete data.salon; delete data.grade; delete data.nb; }
       if ($('#f_kind') && data.kind === 'محصولات') delete data.material;
+      const testVals = $('#f_tests') ? msValues('f_tests') : [val('#f_test')].filter(Boolean);
+      data.test = testVals[0] || '';
+      data.tests = testVals;
       if (!data.batch) { toast('بچ نامبر را وارد کنید.', 'err'); $('#f_batch').focus(); return; }
-      if (!data.test) { toast('نام آزمون را انتخاب کنید.', 'err'); $('#f_test').focus(); return; }
+      if (!testVals.length) { toast('حداقل یک آزمون انتخاب کنید.', 'err'); if ($('#f_tests')) $('#f_tests').querySelector('[data-ms-btn]').focus(); else $('#f_test').focus(); return; }
       const target = btn.dataset.target;
       if (isSE && !isExt && target !== 'draft' && !data.req_no) {
         toast('شماره درخواست واحد مهندسی فروش الزامی است.', 'err');
@@ -1453,17 +1557,18 @@ async function viewEditor(token, id) {
           res = await api('/api/requests/' + id, { method: 'PUT', body: { to: target, fields: data, note: noteTxt } });
         } else {
           res = await api('/api/requests', { method: 'POST', body: Object.assign({}, data, { st: target }) });
-          if (!res.error && target === 'sup') {
-            const extras = readExtras();
-            let made = 1;
+          const extras = target === 'sup' ? readExtras() : [];
+          if (!res.error && extras.length) {
+            let made = (res.ids || [res.id]).length;
             for (const ex of extras) {
               const body2 = Object.assign({}, data, {
                 st: 'sup', test: ex.test, ns: ex.ns || data.ns, ctl: ex.ctl, cond: ex.cond, note: ex.note
               });
+              delete body2.tests;
               const rr = await api('/api/requests', { method: 'POST', body: body2 });
               if (!rr.error) made++;
             }
-            if (made > 1) toast(faNum(made) + ' درخواست مجزا (به تعداد شرایط) ثبت شد.', 'ok');
+            if (made > 1) toast(faNum(made) + ' درخواست مجزا (به تعداد آزمون‌ها/شرایط) ثبت شد.', 'ok');
           }
         }
         if (res.error) { toast(res.error, 'err'); return; }
@@ -1471,7 +1576,7 @@ async function viewEditor(token, id) {
           toast(target === 'sup' ? (supEdit ? 'تغییرات ذخیره و به مسئول آزمون ارجاع شد.' : 'درخواست ثبت و برای سرپرست ارسال شد.') : (target === 'off' ? 'تغییرات ذخیره و ارجاع شد.' : 'پیش‌نویس ذخیره شد.'), 'ok');
         }
         await loadCommon();
-        go('#/requests/' + (res.id || id));
+        go('#/requests/' + ((res.ids && res.ids[0]) || res.id || id));
       } finally {
         $$('[data-target]').forEach(b => b.disabled = false);
       }
@@ -1733,12 +1838,15 @@ async function viewDetail(token, sid) {
   const top =
     '<a class="backlink" href="#/requests">' + ic('arrowRight') + ' بازگشت به کارتابل</a>' +
     '<div class="detail-top"><div><h1>درخواست #' + faNum(r.id) + ' ' + statusPill(r.st) + (needsMe(r) ? ' <span class="pill teal plain">اقدام شما</span>' : '') + '</h1>' +
-    '<div class="sub">' + esc(r.customer || r.byName || '—') + ' <span>·</span> ' + esc(r.test || '—') + ' <span>·</span> بچ ' + esc(r.batch || '—') + ' <span>·</span> ' + fmtDate(r.created_at) + '</div></div>' +
+    '<div class="sub">' + esc(r.customer || r.byName || '—') + (r.unit ? ' <span>·</span> ' + esc(r.unit) : '') + ' <span>·</span> ' + esc(r.test || '—') + ' <span>·</span> بچ ' + esc(r.batch || '—') + ' <span>·</span> ' + fmtDate(r.created_at) + '</div></div>' +
     '<div class="btn-row">' + (can('print.report') ? '<a class="btn ghost" href="/request/' + r.id + '/print" target="_blank" rel="noopener">' + ic('printer') + ' گزارش چاپی</a>' : '') +
     (editable ? '<a class="btn" href="#/requests/' + r.id + '/edit">' + ic('edit') + ' ویرایش</a>' : '') + '</div></div>' + stepBar(r.st);
 
   const meta =
-    metaItem('مشتری / واحد', esc(r.customer || r.byName || '—')) +
+    metaItem('مشتری', esc(r.customer || r.byName || '—')) +
+    metaItem('واحد سازمانی', esc(r.unit || '—')) +
+    (sysNoOf(r) ? metaItem('شماره درخواست سامانه', '<span class="mono">' + esc(sysNoOf(r)) + '</span>') : '') +
+    (r.req_no ? metaItem('شماره درخواست واحد', esc(r.req_no)) : '') +
     metaItem('بچ نامبر', esc(r.batch || '—')) +
     (r.batch_full && r.batch_full !== r.batch ? metaItem('شناسه بچ (مجموعه QC)', esc(r.batch_full)) : '') +
     metaItem('آزمون', esc(r.test || '—')) +
@@ -2133,6 +2241,8 @@ async function viewUsers(token) {
   if (r.error) { $('#view').innerHTML = '<div class="card"><div class="empty"><p>' + esc(r.error) + '</p></div></div>'; return; }
   const users = r.items || [];
   S.users = users;
+  const unitOptionsHTML = sel => '<option value="">— بدون واحد —</option>' +
+    S.units.map(x => '<option value="' + esc(x.key) + '"' + (x.key === sel ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('');
   const rows = users.map(u =>
     '<tr data-u="' + esc(u.u) + '"><td class="who"><b>' + esc(u.name) + (u.u === S.me.u ? ' <span class="pill teal plain">شما</span>' : '') + '</b>' +
     '<span class="mono">' + esc(u.u) + '</span>' + (u.must_change ? '<div class="mini muted">رمز باید تغییر کند</div>' : '') + '</td>' +
@@ -2140,6 +2250,7 @@ async function viewUsers(token) {
     '<td><input class="table-input mono" data-f="new_u" value="' + esc(u.u) + '" ' + (u.u === S.me.u ? '' : '') + '></td>' +
     '<td><input class="table-input" data-f="email" type="email" value="' + esc(u.email || '') + '"></td>' +
     '<td><select class="table-input" data-f="role" ' + (u.u === S.me.u ? 'disabled' : '') + '>' + roleOptionsHTML(u.role) + '</select></td>' +
+    '<td><select class="table-input" data-f="unit">' + unitOptionsHTML(u.unit || '') + '</select></td>' +
     '<td><label class="check"><input type="checkbox" data-f="active" ' + (u.active ? 'checked' : '') + ' ' + (u.u === S.me.u ? 'disabled' : '') + '> فعال</label></td>' +
     '<td><input class="table-input" type="password" data-f="p" placeholder="رمز موقت جدید" autocomplete="new-password"></td>' +
     '<td class="actions"><button class="btn sm" type="button" data-saveuser>' + ic('check') + ' ذخیره</button>' +
@@ -2155,15 +2266,16 @@ async function viewUsers(token) {
     '<div class="field"><label for="u_user">نام کاربری (انگلیسی) <span class="req">*</span></label><input id="u_user" autocomplete="off" placeholder="مثلاً analyst1"></div>' +
     '<div class="field"><label for="u_email">ایمیل</label><input id="u_email" type="email"></div>' +
     '<div class="field"><label for="u_role">نقش</label><select id="u_role">' + roleOptionsHTML('an') + '</select></div>' +
+    '<div class="field"><label for="u_unit">واحد سازمانی (برای مشتریان)</label><select id="u_unit">' + unitOptionsHTML('') + '</select></div>' +
     '<div class="field"><label for="u_pass">رمز اولیه <span class="req">*</span></label><input id="u_pass" type="password" autocomplete="new-password"></div>' +
     '<div class="field"><label>&nbsp;</label><button class="btn" type="submit" id="uAdd">' + ic('plus') + ' ایجاد کاربر</button></div>' +
     '</form><div class="hint">نام کاربری فقط شامل حروف انگلیسی، عدد، نقطه، خط تیره و زیرخط و بین ۳ تا ۳۲ کاراکتر باشد. برای دسترسی‌های سفارشی هر فرد، پس از ایجاد از دکمه «دسترسی‌ها» در جدول استفاده کنید.</div></div></div>' +
     '<div class="card"><div class="card-head"><h2>کاربران</h2><span class="cnt">' + faNum(users.length) + '</span></div>' +
-    '<div class="tw"><table class="tbl"><thead><tr><th>کاربر</th><th>نام</th><th>نام کاربری</th><th>ایمیل</th><th>نقش</th><th>وضعیت</th><th>رمز جدید</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
+    '<div class="tw"><table class="tbl"><thead><tr><th>کاربر</th><th>نام</th><th>نام کاربری</th><th>ایمیل</th><th>نقش</th><th>واحد سازمانی</th><th>وضعیت</th><th>رمز جدید</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
 
   $('#userForm').onsubmit = async e => {
     e.preventDefault();
-    const body = { name: val('#u_name'), u: val('#u_user'), email: val('#u_email'), role: val('#u_role'), p: val('#u_pass') };
+    const body = { name: val('#u_name'), u: val('#u_user'), email: val('#u_email'), role: val('#u_role'), unit: val('#u_unit'), p: val('#u_pass') };
     if (!body.name || !body.u || !body.p) { toast('نام، نام کاربری و رمز اولیه الزامی است.', 'err'); return; }
     const x = await api('/api/users', { method: 'POST', body: body });
     if (x.error) { toast(x.error, 'err'); return; }
@@ -2177,7 +2289,7 @@ async function viewUsers(token) {
     const per = f => tr.querySelector('[data-f="' + f + '"]');
     const body = {
       name: per('name').value.trim(), email: per('email').value.trim(),
-      role: per('role').value, active: per('active').checked
+      role: per('role').value, unit: per('unit').value, active: per('active').checked
     };
     const newU = per('new_u').value.trim();
     if (newU && newU !== u) body.new_u = newU;
@@ -2309,6 +2421,63 @@ async function viewRoles(token) {
 
 
 /* --------------------------------------------------------------------------
+   واحدهای سازمانی
+   -------------------------------------------------------------------------- */
+function unitRowHTML(u) {
+  const builtin = ['qc', 'rd', 'se'].indexOf(u.key) >= 0;
+  return '<tr data-ukey="' + esc(u.key || '') + '">' +
+    '<td><input class="table-input unit-key mono" value="' + esc(u.key || '') + '" placeholder="مثلاً lab2" ' + (builtin ? 'disabled' : '') + '></td>' +
+    '<td><input class="table-input unit-name" value="' + esc(u.name || '') + '" placeholder="نام نمایشی واحد"></td>' +
+    '<td><select class="table-input unit-base">' +
+    [['qc', 'QC (کنترل کیفیت)'], ['rd', 'R&D (تحقیق و توسعه)'], ['se', 'مهندسی فروش']]
+      .map(b => '<option value="' + b[0] + '"' + ((u.base || 'qc') === b[0] ? ' selected' : '') + '>' + esc(b[1]) + '</option>').join('') +
+    '</select></td>' +
+    '<td><span class="pill ' + (builtin ? 'teal plain' : 'amber plain') + '">' + (builtin ? 'پیش‌فرض' : 'سفارشی') + '</span></td>' +
+    '<td><button class="btn sm danger" type="button" data-delunit ' + (builtin ? 'disabled title="واحد پیش‌فرض قابل حذف نیست"' : '') + '>' + ic('trash') + '</button></td></tr>';
+}
+async function viewUnits(token) {
+  if (!can('units.manage')) { toast('برای نقش شما دسترسی «مدیریت واحدهای سازمانی» تعریف نشده است.', 'err'); go('#/dashboard'); return; }
+  updateChrome('واحدهای سازمانی', 'افزودن واحد مشتریان؛ واحد انتخاب‌شده در فرم ثبت‌نام و درخواست جدید ظاهر می‌شود');
+  $('#view').innerHTML = '<div class="loading"><span class="spinner"></span> در حال بارگذاری…</div>';
+  const r = await api('/api/units');
+  if (!S.me || token !== S.navTok) return;
+  if (r.error) { $('#view').innerHTML = '<div class="card"><div class="empty"><p>' + esc(r.error) + '</p></div></div>'; return; }
+  const items = r.items || [];
+  S.units = items;
+  $('#view').innerHTML =
+    '<div class="page-title"><div><h1>واحدهای سازمانی</h1><p>این واحدها در فرم «ثبت‌نام مشتری» و «ایجاد کاربر» قابل انتخاب هستند. واحد هر مشتری به‌صورت خودکار در درخواست جدید او ثبت می‌شود.</p></div>' +
+    '<div class="btn-row"><button class="btn ghost" type="button" id="unitAdd">' + ic('plus') + ' واحد جدید</button>' +
+    '<button class="btn" type="button" id="unitSave">' + ic('check') + ' ذخیره تغییرات</button></div></div>' +
+    '<div class="card"><div class="tw"><table class="tbl"><thead><tr><th>کلید</th><th>نام واحد</th><th>نوع پایه (گردش کار)</th><th>نوع</th><th></th></tr></thead>' +
+    '<tbody id="unitRows">' + items.map(unitRowHTML).join('') + '</tbody></table></div>' +
+    '<div class="card-foot"><div class="hint">کلید واحد در شماره درخواست خودکار استفاده می‌شود؛ مثلاً واحد <span class="mono">qc</span> شماره‌هایی مثل <span class="mono">QC-۱۴۰۵-۰۰۰۱</span> می‌سازد. سه واحد پیش‌فرض قابل حذف نیستند.</div></div></div>';
+  $('#unitAdd').onclick = () => $('#unitRows').insertAdjacentHTML('beforeend', unitRowHTML({ key: '', name: '', base: 'qc' }));
+  $('#unitRows').addEventListener('click', e => {
+    const b = e.target.closest('[data-delunit]');
+    if (b && !b.disabled) b.closest('tr').remove();
+  });
+  $('#unitSave').onclick = async () => {
+    const out = [];
+    let bad = '';
+    $$('#unitRows tr').forEach(tr => {
+      const key = tr.querySelector('.unit-key').value.trim().toLowerCase();
+      const name = tr.querySelector('.unit-name').value.trim();
+      const base = tr.querySelector('.unit-base').value;
+      if (!key || !name) { bad = 'کلید و نام همه واحدها الزامی است.'; return; }
+      out.push({ key: key, name: name, base: base });
+    });
+    if (bad) { toast(bad, 'err'); return; }
+    const x = await api('/api/units', { method: 'PUT', body: { items: out } });
+    if (x.error) { toast(x.error, 'err'); return; }
+    S.units = x.items || out;
+    toast('واحدهای سازمانی ذخیره شد.', 'ok');
+    await loadCommon();
+    route();
+  };
+}
+
+
+/* --------------------------------------------------------------------------
    تعریف آزمون‌ها
    -------------------------------------------------------------------------- */
 function catalogRow(c) {
@@ -2399,6 +2568,7 @@ async function viewProfile(token) {
     '<form id="profileForm" class="form-grid two">' +
     '<div class="field"><label for="p_u">نام کاربری</label><input id="p_u" class="mono" value="' + esc(u.u) + '" autocomplete="off"></div>' +
     '<div class="field"><label>نقش</label><input value="' + esc(roleName(u.role)) + '" disabled></div>' +
+    '<div class="field"><label>واحد سازمانی</label><input value="' + esc(u.unitName || '—') + '" disabled></div>' +
     '<div class="field"><label for="p_name">نام و نام خانوادگی / شرکت <span class="req">*</span></label><input id="p_name" value="' + esc(u.name) + '"></div>' +
     '<div class="field"><label for="p_email">ایمیل</label><input id="p_email" type="email" value="' + esc(u.email || '') + '"></div>' +
     '<div class="field span2"><label for="p_old">رمز فعلی (فقط برای تغییر نام کاربری)</label><input id="p_old" type="password" autocomplete="current-password"></div>' +
@@ -2415,6 +2585,7 @@ async function viewProfile(token) {
     '<div class="stack"><div class="card"><div class="card-head"><h2>اطلاعات حساب</h2></div><div class="card-body">' +
     '<div class="small"><b>نام کاربری:</b> <span class="mono">' + esc(u.u) + '</span></div>' +
     '<div class="small mt8"><b>نقش:</b> ' + esc(roleName(u.role)) + '</div>' +
+    '<div class="small mt8"><b>واحد سازمانی:</b> ' + esc(u.unitName || '—') + '</div>' +
     '<div class="small mt8"><b>تاریخ ایجاد:</b> ' + fmtDate(u.created_at) + '</div>' +
     '<div class="small mt8"><b>وضعیت:</b> ' + (u.active ? '<span class="pill green">فعال</span>' : '<span class="pill gray">غیرفعال</span>') + '</div>' +
     '<hr class="hr"><button class="btn danger" type="button" id="profileOut">' + ic('logout') + ' خروج از حساب</button>' +
@@ -2457,7 +2628,8 @@ window.addEventListener('hashchange', () => { route(); });
 
 (async function boot() {
   try {
-    const r = await api('/api/me');
+    const [r, un] = await Promise.all([api('/api/me'), api('/api/units')]);
+    if (un && Array.isArray(un.items)) S.units = un.items;
     if (r && r.user) {
       S.me = r.user; S.csrf = r.csrf || '';
       applyMe(r);

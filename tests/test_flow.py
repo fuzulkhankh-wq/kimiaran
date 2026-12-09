@@ -319,5 +319,79 @@ class FlowTest(unittest.TestCase):
         self.login(c, 'lead_qc', 'Password123X')
 
 
+    def test_units_multitest_and_multiselect_filters(self):
+        # ۱) مدیر واحد سازمانی جدید می‌سازد
+        units = self.admin.get('/api/units').get_json()['items']
+        keys = {x['key'] for x in units}
+        self.assertTrue({'qc', 'rd', 'se'}.issubset(keys))
+        units.append({'key': 'lab2', 'name': 'آزمایشگاه دوم', 'base': 'qc'})
+        r = self.admin.put('/api/units', json={'items': units}, headers=self.h(self.csrf))
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertIn('lab2', {x['key'] for x in r.get_json()['items']})
+
+        # ۲) مشتری با واحد جدید ثبت‌نام می‌کند و واحدش خودکار در پروفایل است
+        r = self.admin.post('/api/register', json={
+            'u': 'lab2cust', 'name': 'شرکت آزمایشگاه دوم', 'email': 'lab2@example.com',
+            'unit': 'lab2', 'p': 'Password123'})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        cust = self.app.test_client()
+        cust_csrf = self.login(cust, 'lab2cust', 'Password123')
+        me = cust.get('/api/me').get_json()['user']
+        self.assertEqual(me['unit'], 'lab2')
+        self.assertEqual(me['unitName'], 'آزمایشگاه دوم')
+
+        # ۳) مدیر آزمون جدید تعریف می‌کند و مشتری آن را در کاتالوگ می‌بیند
+        cat = self.admin.get('/api/catalog').get_json()['items']
+        cat.append({'n': 'آزمون جدید مدیر', 'std': 'ISO 999', 'unit': 'mm', 'params': ['a'],
+                    'env': '20C', 'cost': 500, 'iso': True, 'sci': 'New test', 'abbr': 'NEW',
+                    'unc': '±0.1', 'range': '1–5', 'formula': 'a'})
+        r = self.admin.put('/api/catalog', json={'items': cat}, headers=self.h(self.csrf))
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertIn('آزمون جدید مدیر',
+                      [x['n'] for x in cust.get('/api/catalog').get_json()['items']])
+
+        # ۴) ثبت چند آزمون: هر آزمون یک رکورد جدا با شماره درخواست مشترک
+        r = cust.post('/api/requests', json={
+            'st': 'sup', 'kind': 'محصولات', 'salon': 'سالن ۱', 'grade': 'A', 'batch': 'ML-77',
+            'ns': '2', 'prio': 'عادی', 'tests': ['رئومتری', 'کشش', 'آزمون جدید مدیر']},
+            headers=self.h(cust_csrf))
+        self.assertEqual(r.status_code, 200, r.get_json())
+        ids = r.get_json()['ids']
+        self.assertEqual(len(ids), 3)
+        self.assertEqual(r.get_json()['id'], ids[0])
+        rows = [cust.get(f'/api/requests/{i}').get_json()['request'] for i in ids]
+        self.assertEqual([x['test'] for x in rows], ['رئومتری', 'کشش', 'آزمون جدید مدیر'])
+        self.assertEqual({x['sys_no'] for x in rows}.__len__(), 1)
+        self.assertTrue(rows[0]['sys_no'].startswith('LAB2-'))
+        self.assertRegex(rows[0]['sys_no'], r'^LAB2-\d{4}-0001$')
+        self.assertEqual([x['sys_line'] for x in rows], [1, 2, 3])
+        self.assertEqual({x['sys_count'] for x in rows}, {3})
+        self.assertEqual(rows[0]['customer'], 'شرکت آزمایشگاه دوم')
+        self.assertEqual(rows[0]['unit'], 'آزمایشگاه دوم')
+        self.assertEqual(server.sys_no_text(rows[1]), rows[1]['sys_no'] + '-2')
+        # شماره درخواست برای ثبت بعدی همان واحد افزایش می‌یابد
+        r2 = cust.post('/api/requests', json={
+            'st': 'draft', 'batch': 'ML-78', 'tests': ['کشش']}, headers=self.h(cust_csrf))
+        d2 = cust.get(f"/api/requests/{r2.get_json()['id']}").get_json()['request']
+        self.assertRegex(d2['sys_no'], r'^LAB2-\d{4}-0002$')
+
+        # ۵) فیلترهای چندانتخابی آزمون/اولویت/وضعیت
+        q = cust.get('/api/requests?test=رئومتری,کشش&per=100').get_json()
+        self.assertEqual(q['total'], 3)  # دو ردیف این ثبت + یک درخواست بعدی (کشش)
+        self.assertTrue({x['test'] for x in q['items']}.issubset({'رئومتری', 'کشش'}))
+        q = cust.get('/api/requests?priority=عادی,فوری&per=100').get_json()
+        self.assertEqual(q['total'], 4)
+        q = cust.get('/api/requests?status=sup,draft&per=100').get_json()
+        self.assertEqual(q['total'], 4)
+
+        # ۶) واحد دارای کاربر قابل حذف نیست
+        r = self.admin.put('/api/units', json={'items': [x for x in units if x['key'] != 'lab2']},
+                           headers=self.h(self.csrf))
+        self.assertEqual(r.status_code, 400)
+
+        # ۷) جستجوی سراسری نام آزمون جدید
+        self.assertEqual(cust.get('/api/requests?q=آزمون جدید مدیر').get_json()['total'], 1)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

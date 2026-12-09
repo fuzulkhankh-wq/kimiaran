@@ -236,6 +236,27 @@ select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,va
 .test-info b{font-weight:700}
 .form-actions{display:flex;gap:9px;flex-wrap:wrap;justify-content:flex-end;border-top:1px solid var(--ln);padding-top:16px;margin-top:18px}
 
+/* ---------- multi select ---------- */
+.ms{position:relative}
+.ms-btn{width:100%;min-height:38px;display:flex;align-items:center;gap:8px;background:var(--sf);color:var(--tx);
+  border:1px solid var(--ln);border-radius:9px;padding:8px 12px;font:inherit;font-size:13px;text-align:right;cursor:pointer}
+.ms-btn:hover{border-color:#c3d4d0}
+.ms-btn.placeholder .ms-sum{color:var(--mu)}
+.ms-sum{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ms-caret{display:inline-flex;color:var(--mu);transform:rotate(0deg);transition:transform .15s}
+.ms-caret .ic{width:15px;height:15px}
+.ms.open .ms-caret{transform:rotate(180deg)}
+.ms-panel{display:none;position:absolute;z-index:80;inset-inline:0;top:calc(100% + 5px);background:var(--sf);
+  border:1px solid var(--ln);border-radius:10px;box-shadow:0 14px 34px #00000024;padding:8px}
+.ms.open .ms-panel{display:block}
+.ms-search{width:100%;font-size:12px;padding:7px 10px;margin-bottom:6px}
+.ms-list{max-height:230px;overflow:auto}
+.ms-opt{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:7px;font-size:12.5px;cursor:pointer}
+.ms-opt:hover{background:var(--sf2)}
+.ms-opt input{width:15px;height:15px;accent-color:var(--ac);flex:none}
+.ms-actions{display:flex;justify-content:space-between;gap:8px;border-top:1px solid var(--ln2);margin-top:6px;padding:6px 8px 2px}
+.ms-actions .linkish{font-size:11px}
+
 /* ---------- filters ---------- */
 .filters{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;align-items:end}
 .filters .wide{grid-column:span 2}
